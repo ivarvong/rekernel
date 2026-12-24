@@ -111,19 +111,43 @@ test("the same project makes the same dist/", () => {
 	assert.deepEqual(index("dist2"), index("dist"));
 	rmSync(join(dir, "dist2"), { recursive: true });
 });
-test("the page's worker comes to the same states with only what a browser has", { skip: process.env.ESBUILD ? false : "NOT CHECKED: set ESBUILD to a folder in which esbuild is installed" }, async () => {
+/** What a browser's worker has, and nothing of Node's. `sync`: a FileReaderSync too, over Blobs that can be read at once. */
+const bare = (sync: boolean): string => `import { readFileSync } from "node:fs"; import { parentPort } from "node:worker_threads"; const heard = [], file = readFileSync; globalThis.addEventListener = (_, f) => heard.push(f); globalThis.postMessage = (x) => parentPort.postMessage(x); parentPort.on("message", (data) => { for (const f of heard) f({ data }); });
+globalThis.location = new URL("http://page/"); const real = fetch; globalThis.fetch = (u) => (String(u).startsWith("http://page/") ? Promise.resolve(new Response(file(${JSON.stringify(join(dir, "web"))} + new URL(u).pathname))) : real(u));
+if (${sync}) { globalThis.Blob = class { constructor(p) { this.b = Buffer.concat(p); this.size = this.b.length; } slice(a, b) { return new Blob([this.b.subarray(a, b)]); } }; globalThis.FileReaderSync = class { readAsArrayBuffer(x) { return new Uint8Array(x.b).buffer; } }; }
+{ const names = ["process", "Buffer", "global", "setImmediate", "clearImmediate", "require", "module"]; for (const k of names) { const was = globalThis[k]; Object.defineProperty(globalThis, k, { get() { if (/^\\s*at (.*node:|.*bare)/.test(new Error().stack.split("\\n")[2] ?? "")) return was; throw new Error("no browser has " + k); }, configurable: true }); } }\n`;
+test("the page's worker comes to the same states with only what a browser has, from one file and from a folder", { skip: process.env.ESBUILD ? false : "NOT CHECKED: set ESBUILD to a folder in which esbuild is installed" }, async () => {
 	if (!existsSync(join(dir, "node_modules"))) symlinkSync(join(process.env.ESBUILD!, "node_modules"), join(dir, "node_modules"));
-	const { code, out } = run("page.ts");
-	assert.equal(code, 0, out);
-	const { worker, index, parts } = JSON.parse(/<script type="application\/json" id="data">(.*?)<\/script>/s.exec(readFileSync(join(dir, "node-ci.html"), "utf8"))![1]!) as { worker: string; index: unknown; parts: string[] };
-	const bare = `import { parentPort } from "node:worker_threads"; const heard = []; globalThis.addEventListener = (_, f) => heard.push(f); globalThis.postMessage = (x) => parentPort.postMessage(x); parentPort.on("message", (data) => { for (const f of heard) f({ data }); });
-for (const k of ["process", "Buffer", "global", "setImmediate", "clearImmediate", "require", "module"]) { const was = globalThis[k]; Object.defineProperty(globalThis, k, { get() { if (/^\\s*at .*node:/.test(new Error().stack.split("\\n")[2] ?? "")) return was; throw new Error("no browser has " + k); }, configurable: true }); }\n`;
-	writeFileSync(join(root, "bare.mjs"), bare + Buffer.from(worker, "base64").toString("latin1"));
-	const w = new Worker(join(root, "bare.mjs")), ask = (m: unknown): Promise<any> => new Promise((ok, no) => { w.once("message", ok); w.once("error", no); w.postMessage(m); });
-	try {
-		assert.equal((await ask({ load: { index, parts: parts.map((p) => new Uint8Array(Buffer.from(p, "base64"))) } })).files.length, 4);
-		for (const [file, seed] of wanted()) assert.equal((await ask({ file, seed })).result?.digest, inNode(file, seed), `${file} ${seed}`);
-	} finally { await w.terminate(); }
+	for (const folder of [false, true]) {
+		const { code, out } = folder ? run("page.ts", "--folder", "web") : run("page.ts"), html = join(dir, folder ? "web/index.html" : "node-ci.html");
+		assert.equal(code, 0, out);
+		const { worker, index, parts, files, bytes } = JSON.parse(/<script type="application\/json" id="data">(.*?)<\/script>/s.exec(readFileSync(html, "utf8"))![1]!) as { worker?: string; index: unknown; parts?: string[]; files?: { worker: string; parts: string[] }; bytes: number };
+		const at = join(root, `bare-${folder}.mjs`);
+		writeFileSync(at, bare(folder) + (worker ? Buffer.from(worker, "base64").toString("utf8") : readFileSync(join(dir, "web", files!.worker), "utf8")));
+		const w = new Worker(at), said: { step?: string; done?: number; of?: number; beat?: number }[] = [];
+		const ask = (m: unknown): Promise<any> => new Promise((ok, no) => { const hear = (a: any): void => { if (a.step || a.beat !== undefined) return void said.push(a); w.off("message", hear); ok(a); }; w.on("message", hear); w.once("error", no); w.postMessage(m); });
+		try {
+			const got = await ask({ load: { index, bytes, parts: parts ? parts.map((p) => new Blob([Buffer.from(p, "base64")])) : files!.parts.map((f) => `http://page/${f}`) } });
+			assert.equal(got.files?.length, 4, JSON.stringify(got));
+			assert.deepEqual([...new Set(said.map((s) => s.step))], ["The worker has started", "Downloading", "Getting and compiling Linux, 11 MB", "Unpacking the started machine"]);
+			const last = said.findLast((s) => s.step === "Downloading")!;
+			assert.equal(last.done, last.of, "all of it was counted");
+			for (const [file, seed] of [...wanted(), ...(folder ? [["test/memory.test.js", undefined] as [string, undefined]] : [])]) assert.equal((await ask({ file, seed })).result?.digest, inNode(file, seed), `${file} ${seed}`);
+			assert.ok(said.some((s) => s.beat! > 1e8), "it says how far a run is");
+			assert.match((await ask({ load: { index, bytes, parts: ["http://page/none.bin"] } })).error, /none\.bin|ENOENT/);
+		} finally { await w.terminate(); }
+	}
+	rmSync(join(dir, "web"), { recursive: true });
+});
+test("a piece unpacks to what zlib says, and a broken one is refused", async () => {
+	const { inflate } = (await import("../examples/node-ci/browser/inflate.ts")), { deflateRawSync } = await import("node:zlib");
+	let x = 7; const rnd = (n: number): number => (x = Math.imul(x, 48271) >>> 0) % n;
+	for (let i = 0; i < 400; i++) {
+		const b = Uint8Array.from({ length: rnd(70_000) }, i % 3 === 0 ? () => rnd(256) : i % 3 === 1 ? () => (rnd(10) ? 65 : rnd(256)) : (_, j) => ((j * j) >> 5) & 63), z = deflateRawSync(b, { level: i % 10, strategy: i % 5 });
+		assert.equal(Buffer.compare(inflate(z, b.length), b), 0);
+		if (b.length > 100) assert.throws(() => inflate(z.subarray(0, z.length >> 1), b.length), /isn't deflate|came out/);
+		assert.throws(() => inflate(z, b.length + 1), /came out/);
+	}
 });
 test("Durable Objects come to the same states", { skip: process.env.WRANGLER ? false : "NOT CHECKED: set WRANGLER to a folder in which wrangler is installed" }, async () => {
 	const port = 8990 + (process.pid % 100), dev = spawn(process.execPath, [join(process.env.WRANGLER!, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(port), "--ip", "127.0.0.1"], { cwd: dir, env, detached: true });

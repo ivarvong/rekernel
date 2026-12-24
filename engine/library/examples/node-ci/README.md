@@ -93,7 +93,9 @@ curl 'localhost:8787/?file=test/settings.test.js&seeds=20'
 npm install --no-save esbuild && node page.ts
 ```
 
-To show somebody a failure that they can make themselves, with nothing to install. Open `node-ci.html`: one file of 83 MB with everything in it, which needs no server. It wants Chrome or Edge 137, or another browser that can pause WebAssembly (JSPI). **Nobody has opened it in a real browser yet.** Its worker runs in our tests with only what browsers have, and ends in the same states as Node.
+To show somebody a failure that they can make themselves, with nothing to install. Open `node-ci.html`: one file of 83 MB with everything in it, which needs no server. It wants Chrome or Edge 137, or another browser that can pause WebAssembly (JSPI). **It hasn't run in a real browser yet.** An iPhone opened an earlier version and stayed at its first line. Its worker runs in our tests with only what browsers have, and ends in the same states as Node.
+
+The page lists its steps (downloading, compiling Linux, unpacking the machine, each run) with how far each is. If nothing happens for 30 seconds it says which step that was, because a worker that a phone ends for want of memory says nothing. If the browser ends the whole page, the next visit names the step where the last one stopped. The parts of `dist/` stay packed until the machine asks for a piece.
 
 The file and `dist/` hold Linux, BusyBox and Node with its libraries. Before you hand them to others, or deploy the Worker where others can fetch them, read `THIRD-PARTY.md` at the top of the repository: some of the licences ask for the source to go along.
 

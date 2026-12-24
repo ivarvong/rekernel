@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Large bytes in small compressed pieces, so that a Durable Object reads from its SQLite only what the machine asks for.
-import { type Paged, type Scratch, type Snapshot, loadSnapshot } from "rekernel";
+import { type Kernel, type Paged, type Scratch, type Snapshot, loadSnapshot } from "rekernel";
 import { type Settings, machine } from "./machine.ts";
 
 export const PIECE = 1 << 16;
@@ -64,6 +64,6 @@ export function inRows(save: (row: number, bytes: Uint8Array<ArrayBuffer>) => vo
 	};
 }
 /** The started machine, from dist/. `piece`: piece `n` of the disk or of the machine's memory, unpacked. */
-export const open = (x: Index, piece: (of: "disk" | "memory", n: number) => Uint8Array | undefined, scratch?: Scratch): Promise<Snapshot> =>
-	loadSnapshot({ head: Uint8Array.from(atob(x.head), (c) => c.charCodeAt(0)), memory: [paged(x.memory, (n) => piece("memory", n))] }, machine(paged(x.disk, (n) => piece("disk", n), scratch), x.settings));
+export const open = (x: Index, piece: (of: "disk" | "memory", n: number) => Uint8Array | undefined, scratch?: Scratch, kernel?: Kernel): Promise<Snapshot> =>
+	loadSnapshot({ head: Uint8Array.from(atob(x.head), (c) => c.charCodeAt(0)), memory: [paged(x.memory, (n) => piece("memory", n))] }, { ...machine(paged(x.disk, (n) => piece("disk", n), scratch), x.settings), ...(kernel ? { kernel } : {}) });
 export const sha256 = async (b: Uint8Array): Promise<string> => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b as Uint8Array<ArrayBuffer>))].map((x) => x.toString(16).padStart(2, "0")).join("");
