@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Node tests in this page</title>
+<style>:root { color-scheme: light dark } body { font: 15px/1.5 system-ui; max-width: 52rem; margin: 2rem auto; padding: 0 1rem } pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, monospace } details { margin: .3rem 0 }</style>
+<h1>Node tests in this page</h1>
+<p>Linux and an unmodified Node run in this tab, and on no server. Each test file gets a copy of a machine in which Node has already started.</p>
+<p><button id="all" disabled>Run all files once</button> <button id="hunt" disabled>Run each with 10 seeds</button></p>
+<p id="status">Loading.</p>
+<div id="results"></div>
+<script type="application/json" id="data">/*DATA*/</script>
+<script type="module">
+	const $ = (id) => document.getElementById(id), data = JSON.parse($("data").textContent), bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)),
+		worker = new Worker(data.files ? data.files.worker : URL.createObjectURL(new Blob([atob(data.worker)], { type: "text/javascript" })), { type: "module" }),
+		part = async (f) => { const r = await fetch(f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
+	let files = [], left = 0, bad = 0, began = 0, same = 0, other = 0;
+	const enable = (on) => { $("all").disabled = $("hunt").disabled = !on; };
+	const run = (file, seed) => { left++; worker.postMessage({ file, seed }); };
+	const start = (seeds) => { enable(false); $("results").textContent = ""; bad = same = other = 0; began = performance.now(); for (const f of files) for (const s of seeds) run(f, s); $("status").textContent = `${left} to go`; };
+	$("all").onclick = () => start([undefined]);
+	$("hunt").onclick = () => start(Array.from({ length: 10 }, (_, i) => String(i + 1)));
+	worker.onerror = (e) => { $("status").textContent = `The worker didn't start: ${e.message ?? "see the console"}`; };
+	worker.onmessage = ({ data: a }) => {
+		if (a.files) { files = a.files; enable(true); $("status").textContent = `Node ${a.node} is ready, after ${(a.ms / 1000).toFixed(1)} s. ${files.length} test files.`; return; }
+		if (a.error !== undefined && !left) return void ($("status").textContent = a.error);
+		left--;
+		const box = document.createElement("details"), title = document.createElement("summary"), text = document.createElement("pre");
+		if (a.error !== undefined) { bad++; title.textContent = `Stopped: ${a.error}`; }
+		else {
+			const { result: r, took } = a;
+			title.textContent = `${r.ok ? "passed" : "FAILED"}  ${r.file}${r.seed === undefined ? "" : `, seed ${r.seed}`}, ${(took / 1000).toFixed(1)} s, digest ${r.digest}`;
+			// What the same run came to in Node, if page.ts was told.
+			const want = data.expect?.[`${r.file} ${r.seed ?? ""}`];
+			if (want) { if (want === r.digest) same++; else { other++; title.textContent += `, NOT the one in Node, ${want}`; } }
+			text.textContent = r.output;
+			if (!r.ok) { bad++; const again = document.createElement("button"); again.textContent = "Run this one again"; again.onclick = () => run(r.file, r.seed); box.append(again); box.open = !document.querySelector("details[open]"); }
+		}
+		box.prepend(title); box.append(text); $("results").append(box);
+		$("status").textContent = left ? `${left} to go` : `${bad ? `${bad} failed` : "All passed"}, in ${((performance.now() - began) / 1000).toFixed(1)} s${same + other ? `. ${other ? `NOT the same as in Node: ${other}` : `The same as in Node, to the last byte: all ${same}`}` : ""}`;
+		if (!left) enable(true);
+	};
+	if (typeof WebAssembly.Suspending !== "function") $("status").textContent = "This browser can't pause WebAssembly (JSPI). Chrome and Edge can from 137 on.";
+	else (data.files ? Promise.all(data.files.parts.map(part)) : Promise.resolve(data.parts.map(bytes))).then((parts) => worker.postMessage({ load: { index: data.index, parts } }), (e) => { $("status").textContent = e.message; });
+</script>

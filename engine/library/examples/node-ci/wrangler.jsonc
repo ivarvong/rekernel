@@ -1,0 +1,10 @@
+{
+	"name": "rekernel-node-ci",
+	"main": "worker.ts",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"assets": { "directory": "dist", "binding": "ASSETS", "run_worker_first": true },
+	"limits": { "cpu_ms": 300000 }, // a test file takes seconds of CPU, and the default is 30
+	"durable_objects": { "bindings": [{ "name": "RUNNER", "class_name": "Runner" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Runner"] }]
+}

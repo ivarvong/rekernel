@@ -2,5 +2,10 @@ out/
 examples/kv/kv
 examples/flaky/flaky.test
 test/guest/guest
+examples/node-ci/dist/
+examples/node-ci/.cache/
+examples/node-ci/node_modules/
+examples/node-ci/project/node_modules/
+examples/node-ci/node-ci.html
 test/burn/burn
 test/burn/burn-pie

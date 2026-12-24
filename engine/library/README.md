@@ -63,7 +63,7 @@ The first column is virtual time. The hour of sleep took none of yours. A machin
 | **Run** a program where there is no Linux | [run.ts](examples/run.ts) runs one from your disk in Node, [browser/](examples/browser/) in a page, [durable-object/](examples/durable-object/worker.ts) in a Worker |
 | **Trace** a program that you can't change | [trace.ts](examples/trace.ts): its system calls, and every branch in its own code, with the two values it compared. `gunzip` gives away what a gzip file begins with |
 | **Profile** it, the same way each time | [profile.ts](examples/profile.ts): which functions its instructions go to, and a file that flame graph tools open |
-| **Break** it, and make the failure again | [counter.ts](examples/counter.ts) and [look-back.ts](examples/look-back.ts), then [crash.ts](examples/crash.ts) for power cuts, [flaky.ts](examples/flaky.ts) for a test that fails now and then, and [redis.ts](examples/redis.ts) for a whole Docker image |
+| **Break** it, and make the failure again | [counter.ts](examples/counter.ts) and [look-back.ts](examples/look-back.ts), then [crash.ts](examples/crash.ts) for power cuts, [flaky.ts](examples/flaky.ts) for a test that fails now and then, and [redis.ts](examples/redis.ts) for a whole Docker image. [node-ci/](examples/node-ci/) runs the tests of a Node project, in Node, a Durable Object or a page |
 
 They are one machine and one API, so what you trace or break is the program that you run. Each example runs in our tests. Copy one into your own folder to run it, since Node doesn't run TypeScript inside `node_modules`.
 
