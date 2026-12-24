@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: CDDL-1.0
+/usr/bin/ls -l /dev | /usr/bin/cat
+(echo x; echo y) | while read z; do echo "got $z"; done
+/usr/bin/sleep 5 & kill $!; wait; echo "wait $?"
+x=`/sbin/uname -r`; echo "subst $x"
+/usr/bin/dd if=/etc/rc bs=10 count=1; echo
+/usr/bin/cat /etc/mnttab
+/usr/bin/mkdir /tmp/d; /usr/bin/ls -l /tmp
+/usr/bin/modinfo > /tmp/m; echo "modinfo $?"; echo "$HOME $PATH"; /usr/bin/env | /usr/bin/cat

@@ -1,0 +1,58 @@
+--- first: power off, 97 disk requests, disk 2d56caf6f04c3737
+disk before:  Parse error in 2nd command line argument: no such table: t
+set: OK
+again: OK
+sqlite: 0
+disk now: 100 7
+67:M 01 Jan 2027 00:00:00.046 # WARNING: Redis does not require authentication. Redis will accept connections from any local client.
+67:M 01 Jan 2027 00:00:00.085 * User requested shutdown...
+67:M 01 Jan 2027 00:00:00.085 * Calling fsync() on the AOF file.
+67:M 01 Jan 2027 00:00:00.086 * Removing the pid file.
+67:M 01 Jan 2027 00:00:00.086 # Redis is now ready to exit, bye bye...
+[    0.038053] virtio_blk virtio0: [vda] 131072 512-byte logical blocks (67.1 MB/64.0 MiB)
+[    0.093977] EXT4-fs (vda): mounted filesystem 11111111-2222-3333-4444-555555555555 r/w with ordered data mode. Quota mode: none.
+[    0.178723] EXT4-fs (vda): unmounting filesystem 11111111-2222-3333-4444-555555555555.
+end 0
+[    0.189634] reboot: Power down
+--- the same disk in another machine: power off, 84 disk requests, disk 803b6f8c31442dc2
+disk before: 100 7
+set: OK
+again: OK
+sqlite: 0
+disk now: 100 14
+67:M 01 Jan 2027 00:00:00.047 # WARNING: Redis does not require authentication. Redis will accept connections from any local client.
+67:M 01 Jan 2027 00:00:00.084 * User requested shutdown...
+67:M 01 Jan 2027 00:00:00.085 * Calling fsync() on the AOF file.
+67:M 01 Jan 2027 00:00:00.086 * Removing the pid file.
+67:M 01 Jan 2027 00:00:00.086 # Redis is now ready to exit, bye bye...
+[    0.038053] virtio_blk virtio0: [vda] 131072 512-byte logical blocks (67.1 MB/64.0 MiB)
+[    0.094011] EXT4-fs (vda): mounted filesystem 11111111-2222-3333-4444-555555555555 r/w with ordered data mode. Quota mode: none.
+[    0.178708] EXT4-fs (vda): unmounting filesystem 11111111-2222-3333-4444-555555555555.
+end 0
+[    0.189272] reboot: Power down
+the first write after the mark: 157223118 1 16552 8 0
+--- that write fails once: power off, 81 disk requests, disk c5864221f20416e8
+disk before:  Parse error in 2nd command line argument: no such table: t
+[    0.148308] I/O error, dev vda, sector 16552 op 0x1:(WRITE) flags 0x800 phys_seg 1 prio class 2
+[    0.148327] EXT4-fs (vda): failed to convert unwritten extents to written extents -- potential data loss!  (inode 15, error -5)
+[    0.148332] Buffer I/O error on device vda, logical block 2069
+set: Error: Server closed the connection
+again: Could not connect to Redis at 127.0.0.1:6379: Connection refused
+sqlite: 0
+Could not connect to Redis at 127.0.0.1:6379: Connection refused
+disk now:  7
+67:M 01 Jan 2027 00:00:00.045 * Creating AOF base file appendonly.aof.1.base.rdb on server start
+67:M 01 Jan 2027 00:00:00.046 * Creating AOF incr file appendonly.aof.1.incr.aof on server start
+67:M 01 Jan 2027 00:00:00.046 * Ready to accept connections tcp
+67:M 01 Jan 2027 00:00:00.046 # WARNING: Redis does not require authentication. Redis will accept connections from any local client.
+67:M 01 Jan 2027 00:00:00.063 # Can't persist AOF for fsync error when the AOF fsync policy is 'always': I/O error. Exiting...
+[    0.038053] virtio_blk virtio0: [vda] 131072 512-byte logical blocks (67.1 MB/64.0 MiB)
+[    0.093977] EXT4-fs (vda): mounted filesystem 11111111-2222-3333-4444-555555555555 r/w with ordered data mode. Quota mode: none.
+[    0.148308] I/O error, dev vda, sector 16552 op 0x1:(WRITE) flags 0x800 phys_seg 1 prio class 2
+[    0.148315] EXT4-fs warning (device vda): ext4_end_bio:360: I/O error 10 writing to inode 15 starting block 2069)
+[    0.148327] EXT4-fs (vda): failed to convert unwritten extents to written extents -- potential data loss!  (inode 15, error -5)
+[    0.148332] Buffer I/O error on device vda, logical block 2069
+[    0.176540] EXT4-fs (vda): unmounting filesystem 11111111-2222-3333-4444-555555555555.
+end 0
+[    0.187515] reboot: Power down
+failed: 157223118 1 16552 8 1

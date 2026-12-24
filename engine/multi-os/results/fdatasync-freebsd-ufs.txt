@@ -1,0 +1,14 @@
+cut 1: fdatasync had returned 5 times, after the reboot 0 pieces are left  LOST
+cut 2: fdatasync had returned 10 times, after the reboot 0 pieces are left  LOST
+cut 3: fdatasync had returned 15 times, after the reboot 0 pieces are left  LOST
+cut 4: fdatasync had returned 20 times, after the reboot 0 pieces are left  LOST
+cut 5: fdatasync had returned 25 times, after the reboot 0 pieces are left  LOST
+cut 6: fdatasync had returned 30 times, after the reboot 0 pieces are left  LOST
+what fdatasync had confirmed is lost in 6 of 6 power cuts
+cut 1: fsync had returned 5 times, after the reboot 5 pieces are left
+cut 2: fsync had returned 10 times, after the reboot 10 pieces are left
+cut 3: fsync had returned 15 times, after the reboot 15 pieces are left
+cut 4: fsync had returned 20 times, after the reboot 20 pieces are left
+cut 5: fsync had returned 25 times, after the reboot 25 pieces are left
+cut 6: fsync had returned 30 times, after the reboot 30 pieces are left
+what fsync had confirmed is lost in 0 of 6 power cuts

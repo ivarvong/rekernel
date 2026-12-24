@@ -1,0 +1,121 @@
+dtmini: started
+ksyms: 61332 symbols
+
+==== fbt-all-count
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }
+----
+  matched 28110 probes
+  @1 entries  = 1543010
+  @1 returns  = 1543010
+==== end fbt-all-count
+
+==== pid-args
+pid1:a.out:ft_add9:entry { arg0; arg1; arg2; arg3; arg4; arg5; arg7; arg8; ustack(6); }
+pid1:a.out:ft_add9:return { arg0; arg1; probefunc; ustack(6); }
+pid1:a.out:ft_tail:entry { arg0; }
+pid1:a.out:ft_tail:return { arg0; arg1; }
+----
+  not traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 0
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 0 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  helper generation 0
+  matched 4 probes
+  traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 0
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 0 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  child 5: text of ft_add9 0xa9be7bfd, ft_call9 318, ft_usdt 0
+  0  30465 pid1:a.out:ft_add9:entry  101 102 103 104 105 106 108 109 
+              pid 1
+              0x400120
+              0x400174
+              0x400dc4
+              0x402858
+  0  30466 pid1:a.out:ft_add9:return  24 318 ft_add9 
+              pid 1
+              0x400138
+              0x400dc4
+              0x402858
+  0  30467 pid1:a.out:ft_tail:entry  0
+  0  30468 pid1:a.out:ft_tail:return  12 0
+  0  30467 pid1:a.out:ft_tail:entry  1
+  0  30468 pid1:a.out:ft_tail:return  8 1
+==== end pid-args
+
+==== pid-insns
+pid1:a.out:ft_insns:,pid1:a.out:ft_loop:,pid1:a.out:ft_segv: { @[probefunc] = count(); }
+----
+  matched 275 probes
+  traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 0
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 268 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  child 6: text of ft_add9 0xa9be7bfd, ft_call9 318, ft_usdt 0
+  @1 ft_segv  = 5
+  @1 ft_insns  = 1182
+  @1 ft_loop  = 120003
+==== end pid-insns
+
+==== pid-usdt
+mini1:a.out:ft_usdt:hit { arg0; arg1; arg2; arg3; probeprov; ustack(4); }
+mini1:a.out:ft_usdt:plain { arg0; arg1; }
+----
+  matched 2 probes
+  traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 3
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 0 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  child 7: text of ft_add9 0xa9be7bfd, ft_call9 318, ft_usdt 0
+  0  30463 mini1:a.out:ft_usdt:hit  203 201 210 209 mini1 
+              pid 1
+              0x400638
+              0x400e10
+              0x402858
+  0  30464 mini1:a.out:ft_usdt:plain  300 301
+==== end pid-usdt
+
+==== fbt-one
+fbt:genunix:vn_openat:entry { arg0; copyinstr(arg0); arg1; arg2; arg3; arg4; arg5; arg6; arg7; caller; stackdepth; stack(10); }
+fbt:genunix:vn_openat:return { arg0; arg1; caller; stackdepth; stack(10); }
+----
+  matched 2 probes
+  0  13923 fbt:genunix:vn_openat:entry  4205368 /no/such/file 0 8193 0 0xffff8000411c7d90 0 18 0 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+  0  13924 fbt:genunix:vn_openat:return  1128 2 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+  0  13923 fbt:genunix:vn_openat:entry  4205384 /etc/system 0 8193 0 0xffff8000411c7d90 0 18 0 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+  0  13924 fbt:genunix:vn_openat:return  1128 0 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+  0  13923 fbt:genunix:vn_openat:entry  4205368 /no/such/file 0 8193 0 0xffff8000411c7d90 0 18 0 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+  0  13924 fbt:genunix:vn_openat:return  1128 2 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+  0  13923 fbt:genunix:vn_openat:entry  4205384 /etc/system 0 8193 0 0xffff8000411c7d90 0 18 0 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+  0  13924 fbt:genunix:vn_openat:return  1128 0 copen+0x114 3 
+              copen+0x114
+              openat+0x24
+              syscall_handler+0x88
+==== end fbt-one
+dtmini: done

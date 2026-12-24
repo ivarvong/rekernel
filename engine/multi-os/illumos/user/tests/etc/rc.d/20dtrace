@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: CDDL-1.0
+t() { echo "--- dtrace $*"; /usr/sbin/dtrace "$@"; echo "--- status $?"; }
+/usr/bin/ls -l /usr/sbin /dev/dtrace | /usr/bin/cat
+t -wqn 'BEGIN { system("echo from system, release; /sbin/uname -r"); exit(0); }'
+t -n 'syscall:::entry { @[probefunc] = count(); }' -c '/usr/bin/ls /etc'
+t -qn 'syscall::write:entry /pid == $target/ { printf("%s", fds[arg0].fi_pathname); ustack(6); exit(0); }' -c /usr/bin/hello
+t -qn 'proc:::exec-success { trace(curpsinfo->pr_psargs); }' -c '/usr/bin/env A=b /usr/bin/true'
+t -qn 'profile-997 { @[stack(3)] = count(); } tick-1s { trunc(@, 1); exit(0); }'
+t -qn 'BEGIN { print(*curthread->t_cpu->cpu_dispthread->t_procp->p_pidp); exit(0); }'
+t -qn 'vminfo:::zfod { @z[execname] = count(); } sysinfo:::pswitch { @s[execname] = count(); }' -c '/usr/bin/sleep 1'
+t -qn 'sched:::on-cpu { self->t = timestamp; } sched:::off-cpu /self->t/ { @[execname] = quantize(timestamp - self->t); self->t = 0; } tick-2s { exit(0); }'
+t -qn 'syscall::openat:entry { printf("%s %s\n", execname, copyinstr(arg1)); }' -c '/usr/bin/cat /etc/mnttab'
+t -ln 'io:::, lockstat:::adaptive-*'
+cat > /tmp/a.d <<'E'
+#pragma D option flowindent
+syscall::getdents:entry /pid == $target/ { self->f = 1; }
+fbt:::entry /self->f/ { }
+fbt:::return /self->f/ { }
+syscall::getdents:return /self->f/ { exit(0); }
+E
+/usr/sbin/dtrace -qs /tmp/a.d -c '/usr/bin/ls /' > /tmp/o; echo "flowindent $?"; /usr/bin/dd if=/tmp/o bs=1500 count=1; echo

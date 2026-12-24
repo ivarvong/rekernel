@@ -1,0 +1,14 @@
+/dts-v1/;
+// SPDX-License-Identifier: MIT
+/* The computer, as much of QEMU's `virt` board as this kernel uses. mkboot.py fills in the memory's size and what
+ * loader64.efi would add (a phandle for every node, /chosen, /options, /alias). */
+/ { #address-cells = <2>; #size-cells = <2>; compatible = "linux,dummy-virt"; model = "linux,dummy-virt"; interrupt-parent = <&gic>;
+  chosen { stdout-path = "/pl011@9000000"; };
+  memory@40000000 { device_type = "memory"; reg = <0 0x40000000 0 0x08000000>; };
+  cpus { #address-cells = <1>; #size-cells = <0>; cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0>; }; };
+  psci { compatible = "arm,psci-1.0", "arm,psci-0.2"; method = "hvc"; };
+  gic: intc@8000000 { compatible = "arm,cortex-a15-gic"; #interrupt-cells = <3>; interrupt-controller; reg = <0 0x8000000 0 0x10000>, <0 0x8010000 0 0x10000>; };
+  timer { compatible = "arm,armv8-timer", "arm,armv7-timer"; interrupts = <1 13 0x104>, <1 14 0x104>, <1 11 0x104>, <1 10 0x104>; always-on; };
+  clk: apb-pclk { compatible = "fixed-clock"; #clock-cells = <0>; clock-frequency = <24000000>; clock-output-names = "clk24mhz"; };
+  pl011@9000000 { compatible = "arm,pl011", "arm,primecell"; reg = <0 0x9000000 0 0x1000>; interrupts = <0 1 4>; clocks = <&clk>, <&clk>; clock-names = "uartclk", "apb_pclk"; };
+};

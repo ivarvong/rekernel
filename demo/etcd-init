@@ -1,0 +1,22 @@
+#!/bin/busybox sh
+# /init of each machine: network, disk, etcd, and a client that keeps writing. Linux runs this first, and nothing else.
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev; mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t tmpfs tmpfs /tmp
+exec < /dev/hvc0 > /dev/hvc0 2>&1
+for a in $(cat /proc/cmdline); do case $a in me=* | flags=*) eval "$a" ;; esac; done
+mkdir -p /data; mount -t ext4 -o noatime /dev/wda /data
+ip link set lo up; ip addr add 10.0.0.$me/24 dev eth0; ip link set eth0 up
+
+export ETCD_UNSUPPORTED_ARCH=arm64
+etcd --name n$me --data-dir /data/etcd $flags \
+	--initial-cluster n1=http://10.0.0.1:2380,n2=http://10.0.0.2:2380,n3=http://10.0.0.3:2380 \
+	--initial-advertise-peer-urls http://10.0.0.$me:2380 --listen-peer-urls http://10.0.0.$me:2380 \
+	--advertise-client-urls http://10.0.0.$me:2379 --listen-client-urls http://0.0.0.0:2379 &
+
+i=0
+while :; do
+	i=$((i + 1))
+	k=$(printf 'n%s/%s' $me $i | base64)
+	wget -q -T 2 -O /dev/null --post-data "{\"key\":\"$k\",\"value\":\"$k\"}" http://127.0.0.1:2379/v3/kv/put && echo "acknowledged n$me/$i"
+	sleep 0.05
+done

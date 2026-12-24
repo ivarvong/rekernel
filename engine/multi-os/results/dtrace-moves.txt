@@ -1,0 +1,5 @@
+seed 1, nothing: 130.7 M instructions, 547.0 ms, clients' order b1 c1 d1 b2 a1 c2 d2 b3
+seed 1, our watching, from outside: 130.7 M instructions, 547.0 ms, clients' order b1 c1 d1 b2 a1 c2 d2 b3
+seed 1, DTrace loaded, no probe on: 130.6 M instructions, 545.0 ms, clients' order b1 d1 b2 c1 a1 d2 b3 c2
+seed 1, DTrace, calls of redis-server: 139.9 M instructions, 553.0 ms, clients' order a1 b1 a2 c1 b2 d1 a3 c2
+seed 1, DTrace, fsync.d: 137.1 M instructions, 552.0 ms, clients' order a1 b1 a2 c1 b2 d1 a3 c2

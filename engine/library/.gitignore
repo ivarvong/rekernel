@@ -1,0 +1,6 @@
+out/
+examples/kv/kv
+examples/flaky/flaky.test
+test/guest/guest
+test/burn/burn
+test/burn/burn-pie

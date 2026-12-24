@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: CDDL-1.0
+# stands in for /usr/lib/cpp when the gate's rpcgen runs on Linux
+exec gcc -E -traditional-cpp -undef -x c "$@"

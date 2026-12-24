@@ -1,0 +1,41 @@
+prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)                                 0 ok
+prctl(PR_SET_PDEATHSIG, SIGTERM)                                       0 ok
+prctl(PR_SET_DUMPABLE, 0)                                              0 ok
+prctl(PR_GET_DUMPABLE)                                                 0 ok
+syscall(SYS_openat, AT_FDCWD, "/tmp/f", O_RDONLY, 0) > 0               1 ok
+syscall(SYS_copy_file_range, fd, NULL, out, NULL, 10, 0)               10 ok
+syscall(SYS_renameat2, AT_FDCWD, "/tmp/f", AT_FDCWD, "/tmp/h", 0)      0 ok
+syscall(SYS_kill, getpid(), 0)                                         0 ok
+syscall(SYS_tgkill, getpid(), getpid(), 0)                             0 ok
+syscall(SYS_lseek, fd, 5, SEEK_SET)                                    5 ok
+syscall(SYS_fallocate, out, 0, 0, 4096)                                0 ok
+syscall(SYS_ftruncate, out, 100)                                       0 ok
+size 100
+syscall(SYS_pidfd_open, getpid(), 0) > 0                               1 ok
+syscall(SYS_dup3, 1, 60, 0)                                            60 ok
+tcflush(s, TCIOFLUSH)                                                  0 ok
+tcflow(s, TCOON)                                                       0 ok
+tcsendbreak(s, 0)                                                      0 ok
+ioctl(s, TCFLSH, TCIFLUSH)                                             0 ok
+ioctl(s, TIOCSETD, &(int){0})                                          0 ok
+3
+5
+5
+3
+0
+0
+0
+1
+6 7
+40 0
+1
+0
+1
+0 3
+0
+short
+0
+0
+-1 3
+child 3 y
+child 5 last

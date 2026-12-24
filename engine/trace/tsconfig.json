@@ -1,0 +1,1 @@
+{ "extends": "../machine/tsconfig.json", "include": ["src", "bin", "test", "workerd", "patches"] }

@@ -1,0 +1,10 @@
+# Ordinary programs whose answers don't depend on time or chance: compared with QEMU by qemu.sh.
+cd /tmp; seq 1 20000 > n; cat /bin/busybox /lib/ld-musl-aarch64.so.1 > b
+echo "gzip $(gzip -c b | gzip -dc | md5sum)"; echo "bzip2 $(head -c 300000 b | bzip2 -c | sha1sum)"; echo "sha512 $(sha512sum b | cut -c1-40)"; echo "sha3 $(sha3sum b | cut -c1-40)"
+echo "sort $(sort -r n | md5sum)"; echo "sed $(sed 's/1/one/g;s/2$/two/' n | md5sum)"; echo "grep $(grep -cE '(12|7).*3' n)"; echo "tr $(tr 0-9 a-j < n | md5sum)"
+echo "awk $(awk '{s+=log($1)*sin($1); p=p*1.0000001+$1/7} END{printf "%.10f %.10f %e", s, p, exp(20)}' n)"; echo "bc $(echo 'scale=60; a=1; for(i=1;i<40;i++) a=a/i+1; a' | bc | tail -1)"; echo "dc $(echo '2 200 ^ 3 / p' | dc)"
+echo "tar $(tar c -C / etc 2>/dev/null | tar t | sort | md5sum)"; echo "find $(find /usr /etc /lib | sort | md5sum)"; echo "uuencode $(uuencode -m b < b | md5sum)"; echo "od $(od -An -tx8 b | md5sum)"
+mkfifo p; (for i in 1 2 3; do echo $i; done > p) & echo "fifo $(cat p | tr '\n' ' ')"; (sleep 5 & kill $!; wait $! 2>/dev/null; echo "killed $?"); echo "trap $(sh -c 'trap "echo got" USR1; kill -USR1 $$; echo done' | tr '\n' ' ')"
+ln -s n l; echo "stat $(stat -Lc '%s %F' l) $(readlink l)"; mkdir -p d/e; mv n d/e/; echo "mv $(ls -R d | tr '\n' ' ')"; rmdir d 2>&1; cat /nowhere 2>&1; (ulimit -v 20000; head -c 50000000 /dev/zero | tail -c 50000000 2>&1 | wc -c)
+echo "sqlite $(sqlite3 :memory: "create table t(a,b); with recursive c(i) as (select 1 union all select i+1 from c where i<3000) insert into t select i, i*i%977 from c; create index x on t(b); select count(*), sum(a*b), avg(b), group_concat(distinct b%7) from t where b>100; select printf('%.12f', sum(sqrt(a))/3.7) from t;" | tr '\n' ' ')"
+echo "integrity $(sqlite3 f.db "create table t(a primary key, b); insert into t with recursive c(i) as (select 1 union all select i+1 from c where i<2000) select i, hex(i*i) from c; delete from t where a%3=0; vacuum; pragma integrity_check; select count(*), length(group_concat(b)) from t;" | tr '\n' ' ')"

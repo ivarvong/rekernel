@@ -1,0 +1,7 @@
+echo hi; ls -la / | md5
+3 of 3 seeds the same twice, 3 in every byte of the module; 3 different end states, 1 different outputs
+snapshot after the boot, 403 MB: two copies equal true, equal to the original that ran on true; 3 seeds from it take 3 paths with 1 outputs
+planted one random bit: 3 of 3 noticed, 0 in the output; missed: none
+planted one disk answer 1 ns late: 3 of 3 noticed, 0 in the output; missed: none
+planted one look at the clock 1 ns off: 1 of 3 noticed, 0 in the output; missed: 58080, 116159
+27 s

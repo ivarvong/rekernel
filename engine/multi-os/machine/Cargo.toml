@@ -1,0 +1,19 @@
+[package]
+name = "wholemachine"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+[lib]
+crate-type = ["cdylib", "rlib"]
+[[bin]]
+name = "native"
+path = "src/native.rs"
+[[bin]]
+name = "bare"
+path = "src/bare.rs"
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+debug = false
+codegen-units = 1

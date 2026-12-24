@@ -1,0 +1,827 @@
+== instructions translated: 155704 different addresses, 105 mnemonics
+ldr:25476 orr:17641 add:12484 movz:11720 bl:11683 str:10525 stp:8823 adrp:8303 ldp:8019 subs:5071 cbz:4108 ret:3697 b:2636 sub:2246 cbnz:2070 b.eq:1817 movk:1604 b.ne:1576 ubfm:1474 and:1411 ldrb:1143 strb:860 mrs:860 eor:820 sbfm:711 tbnz:682 tbz:592 movn:561 csel:501 ldrh:470 b.hi:454 ands:426 strh:423 b.ls:344 ccmp:326 b.le:325 adds:300 blr:292 extr:249 csinc:237 ldrsw:226 b.gt:196 lslv:190 lsrv:171 b.cs:169 hint:167 madd:156 b.cc:142 ldrsh:132 ldaxr:108 stlxr:105 msr:89 udiv:71 bic:57 dmb:52 b.ge:49 b.lt:46 sdiv:46 msub:40 ldrsb:36 isb:35 br:35 csinv:34 bfm:30 dsb:29 umulh:23 adr:22 rev:22 csneg:19 ccmn:18 ldur:18 sys:17 stur:17 orn:16 svc:13 bics:13 ldurb:11 sturb:11 ldar:9 b.mi:9 clz:8 asrv:8 clrex:8 smaddl:7 stxr:6 ldaxrb:5 ldaxrh:5 stlxrh:5 eret:4 stxrb:4 stlrb:4 stlr:4 b.pl:4 ldxr:3 smulh:3 hvc:2 rbit:2 sttr:2 ldtr:2 ldtrb:2 umaddl:2 ldursw:2 prfum:1 sttrb:1 stlxrb:1
+
+== SIMD and floating point
+ldp:16 stp:16
+
+== system registers
+ccsidr_el1               read kernel; read start
+clidr_el1                read start
+cntfrq_el0               read kernel; read start
+cntkctl_el1              read kernel; write kernel
+cntv_ctl_el0             read kernel; write kernel
+cntv_cval_el0            write kernel
+cntvct_el0               read kernel; read user
+cpacr_el1                read kernel; read start; write kernel; write start
+csselr_el1               write kernel; write start
+ctr_el0                  read kernel; read start
+currentel                read kernel; read start
+daif                     read kernel
+daifclr                  write kernel #0x2; write kernel #0x8; write kernel #0xf
+daifset                  write kernel #0x2; write kernel #0xa
+elr_el1                  read kernel; write kernel; write start
+esr_el1                  read kernel
+far_el1                  read kernel
+fpcr                     read kernel; write kernel
+fpsr                     read kernel; write kernel
+id_aa64dfr0_el1          read kernel
+id_aa64dfr1_el1          read kernel
+id_aa64isar0_el1         read kernel
+id_aa64isar1_el1         read kernel
+id_aa64isar2_el1         read kernel
+id_aa64mmfr0_el1         read kernel; read start
+id_aa64mmfr1_el1         read kernel
+id_aa64mmfr2_el1         read kernel
+id_aa64mmfr3_el1         read kernel
+id_aa64pfr0_el1          read kernel
+id_aa64pfr1_el1          read kernel
+mair_el1                 read kernel; write start
+mdscr_el1                read kernel; write kernel
+midr_el1                 read kernel
+mpidr_el1                read kernel; read start
+oslar_el1                write kernel
+par_el1                  read kernel
+revidr_el1               read kernel
+sctlr_el1                read kernel; write start
+sp_el0                   read kernel; write kernel
+spsel                    write kernel
+spsr_el1                 read kernel; write kernel; write start
+tcr_el1                  read kernel; write kernel; write start
+tpidr_el0                read kernel; write kernel
+tpidr_el1                read kernel; write kernel
+ttbr0_el1                read kernel; write kernel; write start
+ttbr1_el1                read kernel; write start
+vbar_el1                 write kernel; write start
+
+== other system instructions (places in the code)
+     8 kernel  clrex 
+    32 kernel  dmb ish
+     8 kernel  dmb ishld
+    12 kernel  dmb ishst
+    20 kernel  dsb ish
+     7 start   dsb ish
+     2 start   dsb sy
+     3 kernel  eret 
+     1 start   eret 
+   162 kernel  hint #0x0
+     1 kernel  hint #0x2
+     1 kernel  hint #0x3
+     1 kernel  hint #0x5
+     2 kernel  hint #0x7
+     1 kernel  hvc #0x0
+     1 start   hvc #0x0
+    23 kernel  isb 
+    11 start   isb 
+     1 user    isb 
+     1 user    svc #0x1
+     2 user    svc #0x14
+     1 user    svc #0x37
+     2 user    svc #0x3e
+     1 user    svc #0x4
+     1 user    svc #0x5
+     1 user    svc #0x6b
+     1 user    svc #0x73
+     1 user    svc #0x87
+     1 user    svc #0x8e
+     1 user    svc #0xc7
+     1 start   dc cisw
+     1 start   ic iallu
+     1 kernel  at s1e1r
+     1 kernel  tlbi vmalle1is
+     2 start   tlbi vmalle1is
+     1 kernel  tlbi vae1is
+     1 kernel  tlbi aside1is
+     1 kernel  tlbi vaae1is
+     3 kernel  dc cvau
+     1 kernel  dc civac
+     1 start   dc civac
+     2 kernel  ic ivau
+     1 start   ic ivau
+
+== exceptions
+   991 Data Abort from EL1 to EL1 EC 0x25 status 0xb
+   720 IRQ from EL1 to EL1 EC - 
+   262 Data Abort from EL0 to EL1 EC 0x24 status 0xb write
+   256 Data Abort from EL0 to EL1 EC 0x24 status 0x7 write
+    47 SVC from EL0 to EL1 EC 0x15 
+    37 Data Abort from EL1 to EL1 EC 0x25 status 0x7
+     4 Data Abort from EL1 to EL1 EC 0x25 status 0xb write
+     3 Hypervisor Call from EL1 to EL2 EC 0x16 
+     3 Data Abort from EL0 to EL1 EC 0x24 status 0xf write
+     2 Data Abort from EL1 to EL1 EC 0x25 status 0x4 write
+     2 Prefetch Abort from EL0 to EL1 EC 0x20 status 0xb
+     2 IRQ from EL0 to EL1 EC - 
+     1 Data Abort from EL1 to EL1 EC 0x25 status 0xf write
+     1 Data Abort from EL0 to EL1 EC 0x24 status 0x6 write
+     1 Prefetch Abort from EL0 to EL1 EC 0x20 status 0x4
+     1 Data Abort from EL0 to EL1 EC 0x24 status 0x4 write
+
+== system calls: rexit 1, write 35, open 1, getpid 2, uadmin 1, fcntl 2, waitsys 1, mmap 1, uname 1, forksys 1, nanosleep 1
+
+== device registers
+-- pl011: 1366 accesses
+   0x9000000 write 4 bytes x445 57 different values
+   0x9000004 read 4 bytes x34 values 0x0
+   0x9000004 write 4 bytes x38 values 0x0
+   0x9000018 read 4 bytes x667 values 0x90
+   0x9000024 write 4 bytes x4 values 0x9c
+   0x9000028 write 4 bytes x4 values 0x10
+   0x900002c read 4 bytes x7 values 0x70
+   0x900002c write 4 bytes x8 values 0x70 0x74
+   0x9000030 read 4 bytes x14 values 0x301 0x2f01
+   0x9000030 write 4 bytes x23 values 0x0 0x301 0xf01 0x2f01
+   0x9000034 write 4 bytes x4 values 0x2
+   0x9000038 read 4 bytes x4 values 0x0
+   0x9000038 write 4 bytes x8 values 0x0 0x7f
+   0x900003c read 4 bytes x68 values 0x0 0x20
+   0x9000044 write 4 bytes x38 values 0x20 0xffff
+-- gic_cpu: 20015 accesses
+   0x8010000 write 4 bytes x3 values 0x0 0x201
+   0x8010004 read 4 bytes x1 values 0xff
+   0x8010004 write 4 bytes x18132 10 different values
+   0x8010008 write 4 bytes x1 values 0x0
+   0x801000c read 4 bytes x626 values 0x1b 0x21
+   0x8010010 write 4 bytes x626 values 0x1b 0x21
+   0x8011000 write 4 bytes x626 values 0x1b 0x21
+-- gic_dist: 695 accesses
+   0x8000000 write 4 bytes x2 values 0x0 0x1
+   0x8000100 read 4 bytes x1 values 0xffff
+   0x8000100 write 4 bytes x1 values 0x8000000
+   0x8000104 read 4 bytes x1 values 0x0
+   0x8000104 write 4 bytes x1 values 0x2
+   0x8000180 write 4 bytes x1 values 0xffff0000
+   0x8000184 write 4 bytes x1 values 0xffffffff
+   0x8000188 write 4 bytes x1 values 0xffffffff
+   0x800018c write 4 bytes x1 values 0xffffffff
+   0x8000190 write 4 bytes x1 values 0xffffffff
+   0x8000194 write 4 bytes x1 values 0xffffffff
+   0x8000198 write 4 bytes x1 values 0xffffffff
+   0x800019c write 4 bytes x1 values 0xffffffff
+   0x80001a0 write 4 bytes x1 values 0xffffffff
+   0x80001a4 write 4 bytes x1 values 0xffffffff
+   0x80001a8 write 4 bytes x1 values 0xffffffff
+   0x80001ac write 4 bytes x1 values 0xffffffff
+   0x80001b0 write 4 bytes x1 values 0xffffffff
+   0x80001b4 write 4 bytes x1 values 0xffffffff
+   0x80001b8 write 4 bytes x1 values 0xffffffff
+   0x80001bc write 4 bytes x1 values 0xffffffff
+   0x80001c0 write 4 bytes x1 values 0xffffffff
+   0x80001c4 write 4 bytes x1 values 0xffffffff
+   0x80001c8 write 4 bytes x1 values 0xffffffff
+   0x80001cc write 4 bytes x1 values 0xffffffff
+   0x80001d0 write 4 bytes x1 values 0xffffffff
+   0x80001d4 write 4 bytes x1 values 0xffffffff
+   0x80001d8 write 4 bytes x1 values 0xffffffff
+   0x80001dc write 4 bytes x1 values 0xffffffff
+   0x80001e0 write 4 bytes x1 values 0xffffffff
+   0x80001e4 write 4 bytes x1 values 0xffffffff
+   0x80001e8 write 4 bytes x1 values 0xffffffff
+   0x80001ec write 4 bytes x1 values 0xffffffff
+   0x80001f0 write 4 bytes x1 values 0xffffffff
+   0x80001f4 write 4 bytes x1 values 0xffffffff
+   0x80001f8 write 4 bytes x1 values 0xffffffff
+   0x80001fc write 4 bytes x1 values 0xffffffff
+   0x8000280 write 4 bytes x1 values 0xffffffff
+   0x8000284 write 4 bytes x1 values 0xffffffff
+   0x8000288 write 4 bytes x1 values 0xffffffff
+   0x800028c write 4 bytes x1 values 0xffffffff
+   0x8000290 write 4 bytes x1 values 0xffffffff
+   0x8000294 write 4 bytes x1 values 0xffffffff
+   0x8000298 write 4 bytes x1 values 0xffffffff
+   0x800029c write 4 bytes x1 values 0xffffffff
+   0x80002a0 write 4 bytes x1 values 0xffffffff
+   0x80002a4 write 4 bytes x1 values 0xffffffff
+   0x80002a8 write 4 bytes x1 values 0xffffffff
+   0x80002ac write 4 bytes x1 values 0xffffffff
+   0x80002b0 write 4 bytes x1 values 0xffffffff
+   0x80002b4 write 4 bytes x1 values 0xffffffff
+   0x80002b8 write 4 bytes x1 values 0xffffffff
+   0x80002bc write 4 bytes x1 values 0xffffffff
+   0x80002c0 write 4 bytes x1 values 0xffffffff
+   0x80002c4 write 4 bytes x1 values 0xffffffff
+   0x80002c8 write 4 bytes x1 values 0xffffffff
+   0x80002cc write 4 bytes x1 values 0xffffffff
+   0x80002d0 write 4 bytes x1 values 0xffffffff
+   0x80002d4 write 4 bytes x1 values 0xffffffff
+   0x80002d8 write 4 bytes x1 values 0xffffffff
+   0x80002dc write 4 bytes x1 values 0xffffffff
+   0x80002e0 write 4 bytes x1 values 0xffffffff
+   0x80002e4 write 4 bytes x1 values 0xffffffff
+   0x80002e8 write 4 bytes x1 values 0xffffffff
+   0x80002ec write 4 bytes x1 values 0xffffffff
+   0x80002f0 write 4 bytes x1 values 0xffffffff
+   0x80002f4 write 4 bytes x1 values 0xffffffff
+   0x80002f8 write 4 bytes x1 values 0xffffffff
+   0x80002fc write 4 bytes x1 values 0xffffffff
+   0x8000380 write 4 bytes x1 values 0xffffffff
+   0x8000384 write 4 bytes x1 values 0xffffffff
+   0x8000388 write 4 bytes x1 values 0xffffffff
+   0x800038c write 4 bytes x1 values 0xffffffff
+   0x8000390 write 4 bytes x1 values 0xffffffff
+   0x8000394 write 4 bytes x1 values 0xffffffff
+   0x8000398 write 4 bytes x1 values 0xffffffff
+   0x800039c write 4 bytes x1 values 0xffffffff
+   0x80003a0 write 4 bytes x1 values 0xffffffff
+   0x80003a4 write 4 bytes x1 values 0xffffffff
+   0x80003a8 write 4 bytes x1 values 0xffffffff
+   0x80003ac write 4 bytes x1 values 0xffffffff
+   0x80003b0 write 4 bytes x1 values 0xffffffff
+   0x80003b4 write 4 bytes x1 values 0xffffffff
+   0x80003b8 write 4 bytes x1 values 0xffffffff
+   0x80003bc write 4 bytes x1 values 0xffffffff
+   0x80003c0 write 4 bytes x1 values 0xffffffff
+   0x80003c4 write 4 bytes x1 values 0xffffffff
+   0x80003c8 write 4 bytes x1 values 0xffffffff
+   0x80003cc write 4 bytes x1 values 0xffffffff
+   0x80003d0 write 4 bytes x1 values 0xffffffff
+   0x80003d4 write 4 bytes x1 values 0xffffffff
+   0x80003d8 write 4 bytes x1 values 0xffffffff
+   0x80003dc write 4 bytes x1 values 0xffffffff
+   0x80003e0 write 4 bytes x1 values 0xffffffff
+   0x80003e4 write 4 bytes x1 values 0xffffffff
+   0x80003e8 write 4 bytes x1 values 0xffffffff
+   0x80003ec write 4 bytes x1 values 0xffffffff
+   0x80003f0 write 4 bytes x1 values 0xffffffff
+   0x80003f4 write 4 bytes x1 values 0xffffffff
+   0x80003f8 write 4 bytes x1 values 0xffffffff
+   0x80003fc write 4 bytes x1 values 0xffffffff
+   0x8000400 read 4 bytes x4 values 0xffffffff88ff80ff 0xffffffff88ffffff 0xffffffffffffffff
+   0x8000400 write 4 bytes x4 values 0x88a080ff 0x88ff80ff 0x88ffffff 0xffffffff
+   0x8000404 read 4 bytes x1 values 0xffffffffffffffff
+   0x8000404 write 4 bytes x1 values 0xffffffff
+   0x8000408 read 4 bytes x1 values 0xffffffffffffffff
+   0x8000408 write 4 bytes x1 values 0xffffffff
+   0x800040c read 4 bytes x1 values 0xffffffffffffffff
+   0x800040c write 4 bytes x1 values 0xffffffff
+   0x8000410 read 4 bytes x1 values 0xffffffffffffffff
+   0x8000410 write 4 bytes x1 values 0xffffffff
+   0x8000414 read 4 bytes x1 values 0xffffffffffffffff
+   0x8000414 write 4 bytes x1 values 0xffffffff
+   0x8000418 read 4 bytes x2 values 0xffffffffffffffff
+   0x8000418 write 4 bytes x2 values 0x88ffffff 0xffffffff
+   0x800041c read 4 bytes x1 values 0xffffffffffffffff
+   0x800041c write 4 bytes x1 values 0xffffffff
+   0x8000420 read 4 bytes x1 values 0xffffffffffffffff
+   0x8000420 write 4 bytes x2 values 0xffff98ff 0xffffffff
+   0x8000424 write 4 bytes x1 values 0xffffffff
+   0x8000428 write 4 bytes x1 values 0xffffffff
+   0x800042c write 4 bytes x1 values 0xffffffff
+   0x8000430 write 4 bytes x1 values 0xffffffff
+   0x8000434 write 4 bytes x1 values 0xffffffff
+   0x8000438 write 4 bytes x1 values 0xffffffff
+   0x800043c write 4 bytes x1 values 0xffffffff
+   0x8000440 write 4 bytes x1 values 0xffffffff
+   0x8000444 write 4 bytes x1 values 0xffffffff
+   0x8000448 write 4 bytes x1 values 0xffffffff
+   0x800044c write 4 bytes x1 values 0xffffffff
+   0x8000450 write 4 bytes x1 values 0xffffffff
+   0x8000454 write 4 bytes x1 values 0xffffffff
+   0x8000458 write 4 bytes x1 values 0xffffffff
+   0x800045c write 4 bytes x1 values 0xffffffff
+   0x8000460 write 4 bytes x1 values 0xffffffff
+   0x8000464 write 4 bytes x1 values 0xffffffff
+   0x8000468 write 4 bytes x1 values 0xffffffff
+   0x800046c write 4 bytes x1 values 0xffffffff
+   0x8000470 write 4 bytes x1 values 0xffffffff
+   0x8000474 write 4 bytes x1 values 0xffffffff
+   0x8000478 write 4 bytes x1 values 0xffffffff
+   0x800047c write 4 bytes x1 values 0xffffffff
+   0x8000480 write 4 bytes x1 values 0xffffffff
+   0x8000484 write 4 bytes x1 values 0xffffffff
+   0x8000488 write 4 bytes x1 values 0xffffffff
+   0x800048c write 4 bytes x1 values 0xffffffff
+   0x8000490 write 4 bytes x1 values 0xffffffff
+   0x8000494 write 4 bytes x1 values 0xffffffff
+   0x8000498 write 4 bytes x1 values 0xffffffff
+   0x800049c write 4 bytes x1 values 0xffffffff
+   0x80004a0 write 4 bytes x1 values 0xffffffff
+   0x80004a4 write 4 bytes x1 values 0xffffffff
+   0x80004a8 write 4 bytes x1 values 0xffffffff
+   0x80004ac write 4 bytes x1 values 0xffffffff
+   0x80004b0 write 4 bytes x1 values 0xffffffff
+   0x80004b4 write 4 bytes x1 values 0xffffffff
+   0x80004b8 write 4 bytes x1 values 0xffffffff
+   0x80004bc write 4 bytes x1 values 0xffffffff
+   0x80004c0 write 4 bytes x1 values 0xffffffff
+   0x80004c4 write 4 bytes x1 values 0xffffffff
+   0x80004c8 write 4 bytes x1 values 0xffffffff
+   0x80004cc write 4 bytes x1 values 0xffffffff
+   0x80004d0 write 4 bytes x1 values 0xffffffff
+   0x80004d4 write 4 bytes x1 values 0xffffffff
+   0x80004d8 write 4 bytes x1 values 0xffffffff
+   0x80004dc write 4 bytes x1 values 0xffffffff
+   0x80004e0 write 4 bytes x1 values 0xffffffff
+   0x80004e4 write 4 bytes x1 values 0xffffffff
+   0x80004e8 write 4 bytes x1 values 0xffffffff
+   0x80004ec write 4 bytes x1 values 0xffffffff
+   0x80004f0 write 4 bytes x1 values 0xffffffff
+   0x80004f4 write 4 bytes x1 values 0xffffffff
+   0x80004f8 write 4 bytes x1 values 0xffffffff
+   0x80004fc write 4 bytes x1 values 0xffffffff
+   0x8000500 write 4 bytes x1 values 0xffffffff
+   0x8000504 write 4 bytes x1 values 0xffffffff
+   0x8000508 write 4 bytes x1 values 0xffffffff
+   0x800050c write 4 bytes x1 values 0xffffffff
+   0x8000510 write 4 bytes x1 values 0xffffffff
+   0x8000514 write 4 bytes x1 values 0xffffffff
+   0x8000518 write 4 bytes x1 values 0xffffffff
+   0x800051c write 4 bytes x1 values 0xffffffff
+   0x8000520 write 4 bytes x1 values 0xffffffff
+   0x8000524 write 4 bytes x1 values 0xffffffff
+   0x8000528 write 4 bytes x1 values 0xffffffff
+   0x800052c write 4 bytes x1 values 0xffffffff
+   0x8000530 write 4 bytes x1 values 0xffffffff
+   0x8000534 write 4 bytes x1 values 0xffffffff
+   0x8000538 write 4 bytes x1 values 0xffffffff
+   0x800053c write 4 bytes x1 values 0xffffffff
+   0x8000540 write 4 bytes x1 values 0xffffffff
+   0x8000544 write 4 bytes x1 values 0xffffffff
+   0x8000548 write 4 bytes x1 values 0xffffffff
+   0x800054c write 4 bytes x1 values 0xffffffff
+   0x8000550 write 4 bytes x1 values 0xffffffff
+   0x8000554 write 4 bytes x1 values 0xffffffff
+   0x8000558 write 4 bytes x1 values 0xffffffff
+   0x800055c write 4 bytes x1 values 0xffffffff
+   0x8000560 write 4 bytes x1 values 0xffffffff
+   0x8000564 write 4 bytes x1 values 0xffffffff
+   0x8000568 write 4 bytes x1 values 0xffffffff
+   0x800056c write 4 bytes x1 values 0xffffffff
+   0x8000570 write 4 bytes x1 values 0xffffffff
+   0x8000574 write 4 bytes x1 values 0xffffffff
+   0x8000578 write 4 bytes x1 values 0xffffffff
+   0x800057c write 4 bytes x1 values 0xffffffff
+   0x8000580 write 4 bytes x1 values 0xffffffff
+   0x8000584 write 4 bytes x1 values 0xffffffff
+   0x8000588 write 4 bytes x1 values 0xffffffff
+   0x800058c write 4 bytes x1 values 0xffffffff
+   0x8000590 write 4 bytes x1 values 0xffffffff
+   0x8000594 write 4 bytes x1 values 0xffffffff
+   0x8000598 write 4 bytes x1 values 0xffffffff
+   0x800059c write 4 bytes x1 values 0xffffffff
+   0x80005a0 write 4 bytes x1 values 0xffffffff
+   0x80005a4 write 4 bytes x1 values 0xffffffff
+   0x80005a8 write 4 bytes x1 values 0xffffffff
+   0x80005ac write 4 bytes x1 values 0xffffffff
+   0x80005b0 write 4 bytes x1 values 0xffffffff
+   0x80005b4 write 4 bytes x1 values 0xffffffff
+   0x80005b8 write 4 bytes x1 values 0xffffffff
+   0x80005bc write 4 bytes x1 values 0xffffffff
+   0x80005c0 write 4 bytes x1 values 0xffffffff
+   0x80005c4 write 4 bytes x1 values 0xffffffff
+   0x80005c8 write 4 bytes x1 values 0xffffffff
+   0x80005cc write 4 bytes x1 values 0xffffffff
+   0x80005d0 write 4 bytes x1 values 0xffffffff
+   0x80005d4 write 4 bytes x1 values 0xffffffff
+   0x80005d8 write 4 bytes x1 values 0xffffffff
+   0x80005dc write 4 bytes x1 values 0xffffffff
+   0x80005e0 write 4 bytes x1 values 0xffffffff
+   0x80005e4 write 4 bytes x1 values 0xffffffff
+   0x80005e8 write 4 bytes x1 values 0xffffffff
+   0x80005ec write 4 bytes x1 values 0xffffffff
+   0x80005f0 write 4 bytes x1 values 0xffffffff
+   0x80005f4 write 4 bytes x1 values 0xffffffff
+   0x80005f8 write 4 bytes x1 values 0xffffffff
+   0x80005fc write 4 bytes x1 values 0xffffffff
+   0x8000600 write 4 bytes x1 values 0xffffffff
+   0x8000604 write 4 bytes x1 values 0xffffffff
+   0x8000608 write 4 bytes x1 values 0xffffffff
+   0x800060c write 4 bytes x1 values 0xffffffff
+   0x8000610 write 4 bytes x1 values 0xffffffff
+   0x8000614 write 4 bytes x1 values 0xffffffff
+   0x8000618 write 4 bytes x1 values 0xffffffff
+   0x800061c write 4 bytes x1 values 0xffffffff
+   0x8000620 write 4 bytes x1 values 0xffffffff
+   0x8000624 write 4 bytes x1 values 0xffffffff
+   0x8000628 write 4 bytes x1 values 0xffffffff
+   0x800062c write 4 bytes x1 values 0xffffffff
+   0x8000630 write 4 bytes x1 values 0xffffffff
+   0x8000634 write 4 bytes x1 values 0xffffffff
+   0x8000638 write 4 bytes x1 values 0xffffffff
+   0x800063c write 4 bytes x1 values 0xffffffff
+   0x8000640 write 4 bytes x1 values 0xffffffff
+   0x8000644 write 4 bytes x1 values 0xffffffff
+   0x8000648 write 4 bytes x1 values 0xffffffff
+   0x800064c write 4 bytes x1 values 0xffffffff
+   0x8000650 write 4 bytes x1 values 0xffffffff
+   0x8000654 write 4 bytes x1 values 0xffffffff
+   0x8000658 write 4 bytes x1 values 0xffffffff
+   0x800065c write 4 bytes x1 values 0xffffffff
+   0x8000660 write 4 bytes x1 values 0xffffffff
+   0x8000664 write 4 bytes x1 values 0xffffffff
+   0x8000668 write 4 bytes x1 values 0xffffffff
+   0x800066c write 4 bytes x1 values 0xffffffff
+   0x8000670 write 4 bytes x1 values 0xffffffff
+   0x8000674 write 4 bytes x1 values 0xffffffff
+   0x8000678 write 4 bytes x1 values 0xffffffff
+   0x800067c write 4 bytes x1 values 0xffffffff
+   0x8000680 write 4 bytes x1 values 0xffffffff
+   0x8000684 write 4 bytes x1 values 0xffffffff
+   0x8000688 write 4 bytes x1 values 0xffffffff
+   0x800068c write 4 bytes x1 values 0xffffffff
+   0x8000690 write 4 bytes x1 values 0xffffffff
+   0x8000694 write 4 bytes x1 values 0xffffffff
+   0x8000698 write 4 bytes x1 values 0xffffffff
+   0x800069c write 4 bytes x1 values 0xffffffff
+   0x80006a0 write 4 bytes x1 values 0xffffffff
+   0x80006a4 write 4 bytes x1 values 0xffffffff
+   0x80006a8 write 4 bytes x1 values 0xffffffff
+   0x80006ac write 4 bytes x1 values 0xffffffff
+   0x80006b0 write 4 bytes x1 values 0xffffffff
+   0x80006b4 write 4 bytes x1 values 0xffffffff
+   0x80006b8 write 4 bytes x1 values 0xffffffff
+   0x80006bc write 4 bytes x1 values 0xffffffff
+   0x80006c0 write 4 bytes x1 values 0xffffffff
+   0x80006c4 write 4 bytes x1 values 0xffffffff
+   0x80006c8 write 4 bytes x1 values 0xffffffff
+   0x80006cc write 4 bytes x1 values 0xffffffff
+   0x80006d0 write 4 bytes x1 values 0xffffffff
+   0x80006d4 write 4 bytes x1 values 0xffffffff
+   0x80006d8 write 4 bytes x1 values 0xffffffff
+   0x80006dc write 4 bytes x1 values 0xffffffff
+   0x80006e0 write 4 bytes x1 values 0xffffffff
+   0x80006e4 write 4 bytes x1 values 0xffffffff
+   0x80006e8 write 4 bytes x1 values 0xffffffff
+   0x80006ec write 4 bytes x1 values 0xffffffff
+   0x80006f0 write 4 bytes x1 values 0xffffffff
+   0x80006f4 write 4 bytes x1 values 0xffffffff
+   0x80006f8 write 4 bytes x1 values 0xffffffff
+   0x80006fc write 4 bytes x1 values 0xffffffff
+   0x8000700 write 4 bytes x1 values 0xffffffff
+   0x8000704 write 4 bytes x1 values 0xffffffff
+   0x8000708 write 4 bytes x1 values 0xffffffff
+   0x800070c write 4 bytes x1 values 0xffffffff
+   0x8000710 write 4 bytes x1 values 0xffffffff
+   0x8000714 write 4 bytes x1 values 0xffffffff
+   0x8000718 write 4 bytes x1 values 0xffffffff
+   0x800071c write 4 bytes x1 values 0xffffffff
+   0x8000720 write 4 bytes x1 values 0xffffffff
+   0x8000724 write 4 bytes x1 values 0xffffffff
+   0x8000728 write 4 bytes x1 values 0xffffffff
+   0x800072c write 4 bytes x1 values 0xffffffff
+   0x8000730 write 4 bytes x1 values 0xffffffff
+   0x8000734 write 4 bytes x1 values 0xffffffff
+   0x8000738 write 4 bytes x1 values 0xffffffff
+   0x800073c write 4 bytes x1 values 0xffffffff
+   0x8000740 write 4 bytes x1 values 0xffffffff
+   0x8000744 write 4 bytes x1 values 0xffffffff
+   0x8000748 write 4 bytes x1 values 0xffffffff
+   0x800074c write 4 bytes x1 values 0xffffffff
+   0x8000750 write 4 bytes x1 values 0xffffffff
+   0x8000754 write 4 bytes x1 values 0xffffffff
+   0x8000758 write 4 bytes x1 values 0xffffffff
+   0x800075c write 4 bytes x1 values 0xffffffff
+   0x8000760 write 4 bytes x1 values 0xffffffff
+   0x8000764 write 4 bytes x1 values 0xffffffff
+   0x8000768 write 4 bytes x1 values 0xffffffff
+   0x800076c write 4 bytes x1 values 0xffffffff
+   0x8000770 write 4 bytes x1 values 0xffffffff
+   0x8000774 write 4 bytes x1 values 0xffffffff
+   0x8000778 write 4 bytes x1 values 0xffffffff
+   0x800077c write 4 bytes x1 values 0xffffffff
+   0x8000780 write 4 bytes x1 values 0xffffffff
+   0x8000784 write 4 bytes x1 values 0xffffffff
+   0x8000788 write 4 bytes x1 values 0xffffffff
+   0x800078c write 4 bytes x1 values 0xffffffff
+   0x8000790 write 4 bytes x1 values 0xffffffff
+   0x8000794 write 4 bytes x1 values 0xffffffff
+   0x8000798 write 4 bytes x1 values 0xffffffff
+   0x800079c write 4 bytes x1 values 0xffffffff
+   0x80007a0 write 4 bytes x1 values 0xffffffff
+   0x80007a4 write 4 bytes x1 values 0xffffffff
+   0x80007a8 write 4 bytes x1 values 0xffffffff
+   0x80007ac write 4 bytes x1 values 0xffffffff
+   0x80007b0 write 4 bytes x1 values 0xffffffff
+   0x80007b4 write 4 bytes x1 values 0xffffffff
+   0x80007b8 write 4 bytes x1 values 0xffffffff
+   0x80007bc write 4 bytes x1 values 0xffffffff
+   0x80007c0 write 4 bytes x1 values 0xffffffff
+   0x80007c4 write 4 bytes x1 values 0xffffffff
+   0x80007c8 write 4 bytes x1 values 0xffffffff
+   0x80007cc write 4 bytes x1 values 0xffffffff
+   0x80007d0 write 4 bytes x1 values 0xffffffff
+   0x80007d4 write 4 bytes x1 values 0xffffffff
+   0x80007d8 write 4 bytes x1 values 0xffffffff
+   0x80007dc write 4 bytes x1 values 0xffffffff
+   0x80007e0 write 4 bytes x1 values 0xffffffff
+   0x80007e4 write 4 bytes x1 values 0xffffffff
+   0x80007e8 write 4 bytes x1 values 0xffffffff
+   0x80007ec write 4 bytes x1 values 0xffffffff
+   0x80007f0 write 4 bytes x1 values 0xffffffff
+   0x80007f4 write 4 bytes x1 values 0xffffffff
+   0x80007f8 write 4 bytes x1 values 0xffffffff
+   0x80007fc write 4 bytes x1 values 0xffffffff
+   0x8000800 read 4 bytes x1 values 0x0
+   0x8000820 read 4 bytes x1 values 0x0
+   0x8000820 write 4 bytes x2 values 0xff00 0xffffffff
+   0x8000824 write 4 bytes x1 values 0xffffffff
+   0x8000828 write 4 bytes x1 values 0xffffffff
+   0x800082c write 4 bytes x1 values 0xffffffff
+   0x8000830 write 4 bytes x1 values 0xffffffff
+   0x8000834 write 4 bytes x1 values 0xffffffff
+   0x8000838 write 4 bytes x1 values 0xffffffff
+   0x800083c write 4 bytes x1 values 0xffffffff
+   0x8000840 write 4 bytes x1 values 0xffffffff
+   0x8000844 write 4 bytes x1 values 0xffffffff
+   0x8000848 write 4 bytes x1 values 0xffffffff
+   0x800084c write 4 bytes x1 values 0xffffffff
+   0x8000850 write 4 bytes x1 values 0xffffffff
+   0x8000854 write 4 bytes x1 values 0xffffffff
+   0x8000858 write 4 bytes x1 values 0xffffffff
+   0x800085c write 4 bytes x1 values 0xffffffff
+   0x8000860 write 4 bytes x1 values 0xffffffff
+   0x8000864 write 4 bytes x1 values 0xffffffff
+   0x8000868 write 4 bytes x1 values 0xffffffff
+   0x800086c write 4 bytes x1 values 0xffffffff
+   0x8000870 write 4 bytes x1 values 0xffffffff
+   0x8000874 write 4 bytes x1 values 0xffffffff
+   0x8000878 write 4 bytes x1 values 0xffffffff
+   0x800087c write 4 bytes x1 values 0xffffffff
+   0x8000880 write 4 bytes x1 values 0xffffffff
+   0x8000884 write 4 bytes x1 values 0xffffffff
+   0x8000888 write 4 bytes x1 values 0xffffffff
+   0x800088c write 4 bytes x1 values 0xffffffff
+   0x8000890 write 4 bytes x1 values 0xffffffff
+   0x8000894 write 4 bytes x1 values 0xffffffff
+   0x8000898 write 4 bytes x1 values 0xffffffff
+   0x800089c write 4 bytes x1 values 0xffffffff
+   0x80008a0 write 4 bytes x1 values 0xffffffff
+   0x80008a4 write 4 bytes x1 values 0xffffffff
+   0x80008a8 write 4 bytes x1 values 0xffffffff
+   0x80008ac write 4 bytes x1 values 0xffffffff
+   0x80008b0 write 4 bytes x1 values 0xffffffff
+   0x80008b4 write 4 bytes x1 values 0xffffffff
+   0x80008b8 write 4 bytes x1 values 0xffffffff
+   0x80008bc write 4 bytes x1 values 0xffffffff
+   0x80008c0 write 4 bytes x1 values 0xffffffff
+   0x80008c4 write 4 bytes x1 values 0xffffffff
+   0x80008c8 write 4 bytes x1 values 0xffffffff
+   0x80008cc write 4 bytes x1 values 0xffffffff
+   0x80008d0 write 4 bytes x1 values 0xffffffff
+   0x80008d4 write 4 bytes x1 values 0xffffffff
+   0x80008d8 write 4 bytes x1 values 0xffffffff
+   0x80008dc write 4 bytes x1 values 0xffffffff
+   0x80008e0 write 4 bytes x1 values 0xffffffff
+   0x80008e4 write 4 bytes x1 values 0xffffffff
+   0x80008e8 write 4 bytes x1 values 0xffffffff
+   0x80008ec write 4 bytes x1 values 0xffffffff
+   0x80008f0 write 4 bytes x1 values 0xffffffff
+   0x80008f4 write 4 bytes x1 values 0xffffffff
+   0x80008f8 write 4 bytes x1 values 0xffffffff
+   0x80008fc write 4 bytes x1 values 0xffffffff
+   0x8000900 write 4 bytes x1 values 0xffffffff
+   0x8000904 write 4 bytes x1 values 0xffffffff
+   0x8000908 write 4 bytes x1 values 0xffffffff
+   0x800090c write 4 bytes x1 values 0xffffffff
+   0x8000910 write 4 bytes x1 values 0xffffffff
+   0x8000914 write 4 bytes x1 values 0xffffffff
+   0x8000918 write 4 bytes x1 values 0xffffffff
+   0x800091c write 4 bytes x1 values 0xffffffff
+   0x8000920 write 4 bytes x1 values 0xffffffff
+   0x8000924 write 4 bytes x1 values 0xffffffff
+   0x8000928 write 4 bytes x1 values 0xffffffff
+   0x800092c write 4 bytes x1 values 0xffffffff
+   0x8000930 write 4 bytes x1 values 0xffffffff
+   0x8000934 write 4 bytes x1 values 0xffffffff
+   0x8000938 write 4 bytes x1 values 0xffffffff
+   0x800093c write 4 bytes x1 values 0xffffffff
+   0x8000940 write 4 bytes x1 values 0xffffffff
+   0x8000944 write 4 bytes x1 values 0xffffffff
+   0x8000948 write 4 bytes x1 values 0xffffffff
+   0x800094c write 4 bytes x1 values 0xffffffff
+   0x8000950 write 4 bytes x1 values 0xffffffff
+   0x8000954 write 4 bytes x1 values 0xffffffff
+   0x8000958 write 4 bytes x1 values 0xffffffff
+   0x800095c write 4 bytes x1 values 0xffffffff
+   0x8000960 write 4 bytes x1 values 0xffffffff
+   0x8000964 write 4 bytes x1 values 0xffffffff
+   0x8000968 write 4 bytes x1 values 0xffffffff
+   0x800096c write 4 bytes x1 values 0xffffffff
+   0x8000970 write 4 bytes x1 values 0xffffffff
+   0x8000974 write 4 bytes x1 values 0xffffffff
+   0x8000978 write 4 bytes x1 values 0xffffffff
+   0x800097c write 4 bytes x1 values 0xffffffff
+   0x8000980 write 4 bytes x1 values 0xffffffff
+   0x8000984 write 4 bytes x1 values 0xffffffff
+   0x8000988 write 4 bytes x1 values 0xffffffff
+   0x800098c write 4 bytes x1 values 0xffffffff
+   0x8000990 write 4 bytes x1 values 0xffffffff
+   0x8000994 write 4 bytes x1 values 0xffffffff
+   0x8000998 write 4 bytes x1 values 0xffffffff
+   0x800099c write 4 bytes x1 values 0xffffffff
+   0x80009a0 write 4 bytes x1 values 0xffffffff
+   0x80009a4 write 4 bytes x1 values 0xffffffff
+   0x80009a8 write 4 bytes x1 values 0xffffffff
+   0x80009ac write 4 bytes x1 values 0xffffffff
+   0x80009b0 write 4 bytes x1 values 0xffffffff
+   0x80009b4 write 4 bytes x1 values 0xffffffff
+   0x80009b8 write 4 bytes x1 values 0xffffffff
+   0x80009bc write 4 bytes x1 values 0xffffffff
+   0x80009c0 write 4 bytes x1 values 0xffffffff
+   0x80009c4 write 4 bytes x1 values 0xffffffff
+   0x80009c8 write 4 bytes x1 values 0xffffffff
+   0x80009cc write 4 bytes x1 values 0xffffffff
+   0x80009d0 write 4 bytes x1 values 0xffffffff
+   0x80009d4 write 4 bytes x1 values 0xffffffff
+   0x80009d8 write 4 bytes x1 values 0xffffffff
+   0x80009dc write 4 bytes x1 values 0xffffffff
+   0x80009e0 write 4 bytes x1 values 0xffffffff
+   0x80009e4 write 4 bytes x1 values 0xffffffff
+   0x80009e8 write 4 bytes x1 values 0xffffffff
+   0x80009ec write 4 bytes x1 values 0xffffffff
+   0x80009f0 write 4 bytes x1 values 0xffffffff
+   0x80009f4 write 4 bytes x1 values 0xffffffff
+   0x80009f8 write 4 bytes x1 values 0xffffffff
+   0x80009fc write 4 bytes x1 values 0xffffffff
+   0x8000a00 write 4 bytes x1 values 0xffffffff
+   0x8000a04 write 4 bytes x1 values 0xffffffff
+   0x8000a08 write 4 bytes x1 values 0xffffffff
+   0x8000a0c write 4 bytes x1 values 0xffffffff
+   0x8000a10 write 4 bytes x1 values 0xffffffff
+   0x8000a14 write 4 bytes x1 values 0xffffffff
+   0x8000a18 write 4 bytes x1 values 0xffffffff
+   0x8000a1c write 4 bytes x1 values 0xffffffff
+   0x8000a20 write 4 bytes x1 values 0xffffffff
+   0x8000a24 write 4 bytes x1 values 0xffffffff
+   0x8000a28 write 4 bytes x1 values 0xffffffff
+   0x8000a2c write 4 bytes x1 values 0xffffffff
+   0x8000a30 write 4 bytes x1 values 0xffffffff
+   0x8000a34 write 4 bytes x1 values 0xffffffff
+   0x8000a38 write 4 bytes x1 values 0xffffffff
+   0x8000a3c write 4 bytes x1 values 0xffffffff
+   0x8000a40 write 4 bytes x1 values 0xffffffff
+   0x8000a44 write 4 bytes x1 values 0xffffffff
+   0x8000a48 write 4 bytes x1 values 0xffffffff
+   0x8000a4c write 4 bytes x1 values 0xffffffff
+   0x8000a50 write 4 bytes x1 values 0xffffffff
+   0x8000a54 write 4 bytes x1 values 0xffffffff
+   0x8000a58 write 4 bytes x1 values 0xffffffff
+   0x8000a5c write 4 bytes x1 values 0xffffffff
+   0x8000a60 write 4 bytes x1 values 0xffffffff
+   0x8000a64 write 4 bytes x1 values 0xffffffff
+   0x8000a68 write 4 bytes x1 values 0xffffffff
+   0x8000a6c write 4 bytes x1 values 0xffffffff
+   0x8000a70 write 4 bytes x1 values 0xffffffff
+   0x8000a74 write 4 bytes x1 values 0xffffffff
+   0x8000a78 write 4 bytes x1 values 0xffffffff
+   0x8000a7c write 4 bytes x1 values 0xffffffff
+   0x8000a80 write 4 bytes x1 values 0xffffffff
+   0x8000a84 write 4 bytes x1 values 0xffffffff
+   0x8000a88 write 4 bytes x1 values 0xffffffff
+   0x8000a8c write 4 bytes x1 values 0xffffffff
+   0x8000a90 write 4 bytes x1 values 0xffffffff
+   0x8000a94 write 4 bytes x1 values 0xffffffff
+   0x8000a98 write 4 bytes x1 values 0xffffffff
+   0x8000a9c write 4 bytes x1 values 0xffffffff
+   0x8000aa0 write 4 bytes x1 values 0xffffffff
+   0x8000aa4 write 4 bytes x1 values 0xffffffff
+   0x8000aa8 write 4 bytes x1 values 0xffffffff
+   0x8000aac write 4 bytes x1 values 0xffffffff
+   0x8000ab0 write 4 bytes x1 values 0xffffffff
+   0x8000ab4 write 4 bytes x1 values 0xffffffff
+   0x8000ab8 write 4 bytes x1 values 0xffffffff
+   0x8000abc write 4 bytes x1 values 0xffffffff
+   0x8000ac0 write 4 bytes x1 values 0xffffffff
+   0x8000ac4 write 4 bytes x1 values 0xffffffff
+   0x8000ac8 write 4 bytes x1 values 0xffffffff
+   0x8000acc write 4 bytes x1 values 0xffffffff
+   0x8000ad0 write 4 bytes x1 values 0xffffffff
+   0x8000ad4 write 4 bytes x1 values 0xffffffff
+   0x8000ad8 write 4 bytes x1 values 0xffffffff
+   0x8000adc write 4 bytes x1 values 0xffffffff
+   0x8000ae0 write 4 bytes x1 values 0xffffffff
+   0x8000ae4 write 4 bytes x1 values 0xffffffff
+   0x8000ae8 write 4 bytes x1 values 0xffffffff
+   0x8000aec write 4 bytes x1 values 0xffffffff
+   0x8000af0 write 4 bytes x1 values 0xffffffff
+   0x8000af4 write 4 bytes x1 values 0xffffffff
+   0x8000af8 write 4 bytes x1 values 0xffffffff
+   0x8000afc write 4 bytes x1 values 0xffffffff
+   0x8000b00 write 4 bytes x1 values 0xffffffff
+   0x8000b04 write 4 bytes x1 values 0xffffffff
+   0x8000b08 write 4 bytes x1 values 0xffffffff
+   0x8000b0c write 4 bytes x1 values 0xffffffff
+   0x8000b10 write 4 bytes x1 values 0xffffffff
+   0x8000b14 write 4 bytes x1 values 0xffffffff
+   0x8000b18 write 4 bytes x1 values 0xffffffff
+   0x8000b1c write 4 bytes x1 values 0xffffffff
+   0x8000b20 write 4 bytes x1 values 0xffffffff
+   0x8000b24 write 4 bytes x1 values 0xffffffff
+   0x8000b28 write 4 bytes x1 values 0xffffffff
+   0x8000b2c write 4 bytes x1 values 0xffffffff
+   0x8000b30 write 4 bytes x1 values 0xffffffff
+   0x8000b34 write 4 bytes x1 values 0xffffffff
+   0x8000b38 write 4 bytes x1 values 0xffffffff
+   0x8000b3c write 4 bytes x1 values 0xffffffff
+   0x8000b40 write 4 bytes x1 values 0xffffffff
+   0x8000b44 write 4 bytes x1 values 0xffffffff
+   0x8000b48 write 4 bytes x1 values 0xffffffff
+   0x8000b4c write 4 bytes x1 values 0xffffffff
+   0x8000b50 write 4 bytes x1 values 0xffffffff
+   0x8000b54 write 4 bytes x1 values 0xffffffff
+   0x8000b58 write 4 bytes x1 values 0xffffffff
+   0x8000b5c write 4 bytes x1 values 0xffffffff
+   0x8000b60 write 4 bytes x1 values 0xffffffff
+   0x8000b64 write 4 bytes x1 values 0xffffffff
+   0x8000b68 write 4 bytes x1 values 0xffffffff
+   0x8000b6c write 4 bytes x1 values 0xffffffff
+   0x8000b70 write 4 bytes x1 values 0xffffffff
+   0x8000b74 write 4 bytes x1 values 0xffffffff
+   0x8000b78 write 4 bytes x1 values 0xffffffff
+   0x8000b7c write 4 bytes x1 values 0xffffffff
+   0x8000b80 write 4 bytes x1 values 0xffffffff
+   0x8000b84 write 4 bytes x1 values 0xffffffff
+   0x8000b88 write 4 bytes x1 values 0xffffffff
+   0x8000b8c write 4 bytes x1 values 0xffffffff
+   0x8000b90 write 4 bytes x1 values 0xffffffff
+   0x8000b94 write 4 bytes x1 values 0xffffffff
+   0x8000b98 write 4 bytes x1 values 0xffffffff
+   0x8000b9c write 4 bytes x1 values 0xffffffff
+   0x8000ba0 write 4 bytes x1 values 0xffffffff
+   0x8000ba4 write 4 bytes x1 values 0xffffffff
+   0x8000ba8 write 4 bytes x1 values 0xffffffff
+   0x8000bac write 4 bytes x1 values 0xffffffff
+   0x8000bb0 write 4 bytes x1 values 0xffffffff
+   0x8000bb4 write 4 bytes x1 values 0xffffffff
+   0x8000bb8 write 4 bytes x1 values 0xffffffff
+   0x8000bbc write 4 bytes x1 values 0xffffffff
+   0x8000bc0 write 4 bytes x1 values 0xffffffff
+   0x8000bc4 write 4 bytes x1 values 0xffffffff
+   0x8000bc8 write 4 bytes x1 values 0xffffffff
+   0x8000bcc write 4 bytes x1 values 0xffffffff
+   0x8000bd0 write 4 bytes x1 values 0xffffffff
+   0x8000bd4 write 4 bytes x1 values 0xffffffff
+   0x8000bd8 write 4 bytes x1 values 0xffffffff
+   0x8000bdc write 4 bytes x1 values 0xffffffff
+   0x8000be0 write 4 bytes x1 values 0xffffffff
+   0x8000be4 write 4 bytes x1 values 0xffffffff
+   0x8000be8 write 4 bytes x1 values 0xffffffff
+   0x8000bec write 4 bytes x1 values 0xffffffff
+   0x8000bf0 write 4 bytes x1 values 0xffffffff
+   0x8000bf4 write 4 bytes x1 values 0xffffffff
+   0x8000bf8 write 4 bytes x1 values 0xffffffff
+   0x8000bfc write 4 bytes x1 values 0xffffffff
+   0x8000c04 read 4 bytes x2 values 0x0
+   0x8000c04 write 4 bytes x2 values 0x0
+   0x8000c08 read 4 bytes x1 values 0x0
+   0x8000c08 write 4 bytes x2 values 0x0
+   0x8000c0c write 4 bytes x1 values 0x0
+   0x8000c10 write 4 bytes x1 values 0x0
+   0x8000c14 write 4 bytes x1 values 0x0
+   0x8000c18 write 4 bytes x1 values 0x0
+   0x8000c1c write 4 bytes x1 values 0x0
+   0x8000c20 write 4 bytes x1 values 0x0
+   0x8000c24 write 4 bytes x1 values 0x0
+   0x8000c28 write 4 bytes x1 values 0x0
+   0x8000c2c write 4 bytes x1 values 0x0
+   0x8000c30 write 4 bytes x1 values 0x0
+   0x8000c34 write 4 bytes x1 values 0x0
+   0x8000c38 write 4 bytes x1 values 0x0
+   0x8000c3c write 4 bytes x1 values 0x0
+   0x8000c40 write 4 bytes x1 values 0x0
+   0x8000c44 write 4 bytes x1 values 0x0
+   0x8000c48 write 4 bytes x1 values 0x0
+   0x8000c4c write 4 bytes x1 values 0x0
+   0x8000c50 write 4 bytes x1 values 0x0
+   0x8000c54 write 4 bytes x1 values 0x0
+   0x8000c58 write 4 bytes x1 values 0x0
+   0x8000c5c write 4 bytes x1 values 0x0
+   0x8000c60 write 4 bytes x1 values 0x0
+   0x8000c64 write 4 bytes x1 values 0x0
+   0x8000c68 write 4 bytes x1 values 0x0
+   0x8000c6c write 4 bytes x1 values 0x0
+   0x8000c70 write 4 bytes x1 values 0x0
+   0x8000c74 write 4 bytes x1 values 0x0
+   0x8000c78 write 4 bytes x1 values 0x0
+   0x8000c7c write 4 bytes x1 values 0x0
+   0x8000c80 write 4 bytes x1 values 0x0
+   0x8000c84 write 4 bytes x1 values 0x0
+   0x8000c88 write 4 bytes x1 values 0x0
+   0x8000c8c write 4 bytes x1 values 0x0
+   0x8000c90 write 4 bytes x1 values 0x0
+   0x8000c94 write 4 bytes x1 values 0x0
+   0x8000c98 write 4 bytes x1 values 0x0
+   0x8000c9c write 4 bytes x1 values 0x0
+   0x8000ca0 write 4 bytes x1 values 0x0
+   0x8000ca4 write 4 bytes x1 values 0x0
+   0x8000ca8 write 4 bytes x1 values 0x0
+   0x8000cac write 4 bytes x1 values 0x0
+   0x8000cb0 write 4 bytes x1 values 0x0
+   0x8000cb4 write 4 bytes x1 values 0x0
+   0x8000cb8 write 4 bytes x1 values 0x0
+   0x8000cbc write 4 bytes x1 values 0x0
+   0x8000cc0 write 4 bytes x1 values 0x0
+   0x8000cc4 write 4 bytes x1 values 0x0
+   0x8000cc8 write 4 bytes x1 values 0x0
+   0x8000ccc write 4 bytes x1 values 0x0
+   0x8000cd0 write 4 bytes x1 values 0x0
+   0x8000cd4 write 4 bytes x1 values 0x0
+   0x8000cd8 write 4 bytes x1 values 0x0
+   0x8000cdc write 4 bytes x1 values 0x0
+   0x8000ce0 write 4 bytes x1 values 0x0
+   0x8000ce4 write 4 bytes x1 values 0x0
+   0x8000ce8 write 4 bytes x1 values 0x0
+   0x8000cec write 4 bytes x1 values 0x0
+   0x8000cf0 write 4 bytes x1 values 0x0
+   0x8000cf4 write 4 bytes x1 values 0x0
+   0x8000cf8 write 4 bytes x1 values 0x0
+   0x8000cfc write 4 bytes x1 values 0x0

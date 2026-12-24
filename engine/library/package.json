@@ -1,0 +1,7 @@
+{
+	"name": "rekernel",
+	"private": true,
+	"type": "module",
+	"license": "MIT",
+	"exports": { ".": { "workerd": "./src/workerd.ts", "browser": "./src/browser.ts", "node": "./src/node.ts" }, "./cloudflare": "./src/cloudflare.ts" }
+}

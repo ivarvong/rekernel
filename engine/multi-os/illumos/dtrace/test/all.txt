@@ -1,0 +1,68 @@
+== begin 50
+BEGIN { timestamp; execname; pid; "hello from D"; }
+END { probename; }
+== syscall-count 200
+syscall:::entry { @[probefunc] = count(); }
+== syscall-args 50
+syscall::openat:entry { copyinstr(arg1); }
+syscall::openat:return { arg0; errno; }
+syscall::mmap:entry { arg0; arg1; arg2; arg3; arg4; arg5; }
+syscall::getpid:entry { stackdepth; caller; stack(8); ustack(8); uregs[32]; uregs[29]; }
+== fbt-one 50
+fbt:genunix:vn_openat:entry { arg0; copyinstr(arg0); arg1; arg2; arg3; arg4; arg5; arg6; arg7; caller; stackdepth; stack(10); }
+fbt:genunix:vn_openat:return { arg0; arg1; caller; stackdepth; stack(10); }
+== fbt-stp 50
+fbt:genunix:lookuppnat:entry { self->t = timestamp; @["entry"] = count(); }
+fbt:genunix:lookuppnat:return /self->t/ { @["ns", probefunc] = avg(timestamp - self->t); @q[probename] = quantize(timestamp - self->t); self->t = 0; }
+== fbt-lots 100
+fbt:genunix:vn_*:entry,fbt:genunix:lookup*:entry,fbt:unix:copyin*:entry { @[probefunc, probename] = count(); }
+fbt:genunix:vn_*:return,fbt:genunix:lookup*:return { @[probefunc, probename] = count(); }
+== error 50
+syscall::getpid:entry { *(uint64_t *)0x10; }
+syscall::openat:entry { copyinstr(0x7000000); }
+syscall::mmap:entry { *(uint64_t *)0xffff800012345678; }
+ERROR { arg1; arg2; arg3; arg4; arg5; }
+== fbt-stackarg 20
+fbt:genunix:vn_openat:entry { arg8; }
+fbt:genunix:sdt_test_args*:entry,fbt:genunix:sdt_test_args*:return { probename; arg0; arg6; }
+== sdt-test 20
+sdt:genunix::test { probefunc; arg0; arg1; arg2; arg3; arg4; arg5; arg6; caller; stackdepth; stack(6); }
+== sdt-all 200
+sdt::: { @[probemod, probefunc, probename] = count(); }
+== sched 100
+sched::: { @[probename] = count(); }
+sched:::on-cpu { self->on = timestamp; }
+sched:::off-cpu /self->on/ { @t[execname] = sum(timestamp - self->on); self->on = 0; }
+proc:::,vminfo:::,io:::,sysinfo::: { @o[probeprov, probename] = count(); }
+== profile 1000
+profile:::profile-997 { @[arg0] = count(); @m["samples"] = count(); }
+profile:::tick-100 { @[probename] = count(); }
+== profile-stack 100
+profile:::profile-97 { arg0; caller; stackdepth; stack(20); }
+== lockstat 100
+lockstat::: { @[probefunc, probename] = count(); }
+== lockstat-caller 20
+lockstat::mutex_enter:adaptive-acquire { @[caller] = count(); @s["stackdepth"] = max(stackdepth); }
+== vtime 50
+syscall:::entry { self->v = vtimestamp; }
+syscall:::return /self->v/ { @[probefunc] = avg(vtimestamp - self->v); self->v = 0; }
+== cpus 300
+profile:::profile-97 { @["samples"] = count(); }
+profile:::tick-100 { @["ticks"] = count(); }
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }
+== pid-args 3000
+pid1:a.out:ft_add9:entry { arg0; arg1; arg2; arg3; arg4; arg5; arg7; arg8; ustack(6); }
+pid1:a.out:ft_add9:return { arg0; arg1; probefunc; ustack(6); }
+pid1:a.out:ft_tail:entry { arg0; }
+pid1:a.out:ft_tail:return { arg0; arg1; }
+== pid-insns 5000
+pid1:a.out:ft_insns:,pid1:a.out:ft_loop:,pid1:a.out:ft_segv: { @[probefunc] = count(); }
+== pid-usdt 1000
+mini1:a.out:ft_usdt:hit { arg0; arg1; arg2; arg3; probeprov; ustack(4); }
+mini1:a.out:ft_usdt:plain { arg0; arg1; }
+== fbt-unix 300 aggsize=1900000
+fbt:unix::entry { @[probefunc] = count(); }
+== fbt-all-count 300
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }

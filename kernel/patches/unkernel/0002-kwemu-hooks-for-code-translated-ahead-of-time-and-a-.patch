@@ -1,0 +1,852 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 07:56:26 -0500
+Subject: [PATCH] kwemu: hooks for code translated ahead of time, and a
+ recorder of hot pages
+
+Both are off unless asked for, and rekernel ships with both off. They are
+in the series because the emulator's sources go into the kernel's build
+number, and because the ahead-of-time work builds on them.
+
+- -Dkwemu-aot (KWEMU_AOT=1): kw_aot_enter() and kw_aot_arm() jump into
+  blocks that were translated before the kernel was built. A block runs
+  only while the hash of the guest's code still matches, and a store into
+  that code drops it. The catalog in the tree is empty: 16 bytes, a
+  header.
+- KWEMU_STATS=1 counts which pages of guest code are hot
+  (src/emu/hot.zig).
+
+The extra exports are linker flags in kernel/build.sh and not in Linux's
+Makefile, so that a default build has the same command line as before.
+
+This is ivarvong/unkernel d2efa9d, without its change to js/.
+
+diff --git a/build.zig b/build.zig
+index 716cede..8521157 100644
+--- a/build.zig
++++ b/build.zig
+@@ -56,8 +56,9 @@ pub fn build(b: *std.Build) void {
+     // in `zig build test`, and the first seed.
+     const a64_fuzz = b.option(u32, "kwemu-a64-fuzz", "kwemu: programs in the A64 tier-vs-reference block fuzz of zig build test (default: 0 = 300)") orelse 0;
+     const a64_fuzz_seed = b.option(u64, "kwemu-a64-fuzz-seed", "kwemu: first seed of the A64 block fuzz (default: 1)") orelse 1;
+-    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed);
+-    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed);
++    const aot = b.option(bool, "kwemu-aot", "kwemu: bundled AOT dispatch (aot.zig; default: false)") orelse false;
++    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, aot);
++    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, aot);
+     const wasm64 = b.resolveTargetQuery(.{
+         .cpu_arch = .wasm64,
+         .os_tag = .freestanding,
+@@ -127,6 +128,22 @@ pub fn build(b: *std.Build) void {
+     harness_jit.export_table = true;
+     harness_jit.root_module.linkLibrary(lib_wasm_jit);
+     b.installArtifact(harness_jit); // zig-out/bin/kwemu-harness-jit.wasm
++    // Offline AOT emitter: wasm64 + JIT. Opt-in (`zig build aot-emit`), not
++    // part of the default install, so a default kernel build does not emit it.
++    const aot_emit = b.addExecutable(.{
++        .name = "aot-emit",
++        .root_module = b.createModule(.{
++            .root_source_file = b.path("src/aot_emit.zig"),
++            .target = wasm64,
++            .optimize = lib_optimize,
++            .strip = lib_optimize != .Debug,
++            .imports = &.{ .{ .name = "kw_h", .module = kw_h_wasm }, .{ .name = "kwemu_options", .module = kw_opts_jit_mod } },
++        }),
++    });
++    aot_emit.entry = .disabled;
++    aot_emit.rdynamic = true;
++    const aot_emit_step = b.step("aot-emit", "Build the offline AOT emitter (wasm64)");
++    aot_emit_step.dependOn(&b.addInstallArtifact(aot_emit, .{}).step);
+     // The object a kernel links with the JIT (kernel/build.sh's default), so
+     // that test/a64-test.mjs can check its imports too.
+     const obj_wasm_jit = if (jit) obj_wasm else b.addObject(.{ .name = "kwemu-jit", .root_module = kwemuModule(b, wasm64, lib_optimize, kw_h_wasm, kw_opts_jit_mod) });
+@@ -215,7 +232,7 @@ pub fn build(b: *std.Build) void {
+     test_step.dependOn(&a64_e2e.step);
+ }
+ 
+-fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64) *std.Build.Module {
++fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, aot: bool) *std.Build.Module {
+     const o = b.addOptions();
+     o.addOption(bool, "a64_ref", a64_ref);
+     o.addOption(u32, "a64_fuzz", a64_fuzz);
+@@ -224,6 +241,7 @@ fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow
+     o.addOption(bool, "jit", jit);
+     o.addOption(u32, "jit_threshold", jit_threshold);
+     o.addOption(u32, "jit_grow", jit_grow);
++    o.addOption(bool, "aot", aot);
+     return o.createModule();
+ }
+ 
+diff --git a/kernel/build.sh b/kernel/build.sh
+index 238035d..23f2131 100755
+--- a/kernel/build.sh
++++ b/kernel/build.sh
+@@ -225,6 +225,21 @@ prepare_kernel_tree() {
+ kwemu_jit_flag() {
+ 	if [ "${KWEMU_JIT:-1}" = 0 ]; then echo -Dkwemu-jit=false; else echo -Dkwemu-jit=true; fi
+ }
++kwemu_aot_flag() {
++	if [ "${KWEMU_AOT:-0}" = 1 ]; then echo -Dkwemu-aot=true; else echo -Dkwemu-aot=false; fi
++}
++
++# Extra wasm-ld export flags, only when the matching kwemu feature is on.
++# They are not in the Linux patch Makefile, so a default (AOT off, stats off)
++# link command stays the one that produced the shipped JIT=0 kernel.
++kwemu_vmlinux_exports() {
++	if [ "${KWEMU_STATS:-0}" != 0 ]; then
++		printf '%s' " --export-if-defined=kw_hot_ptr --export-if-defined=kw_hot_bytes --export-if-defined=kw_hot_reset --export-if-defined=kw_hot_bodies_ptr --export-if-defined=kw_hot_nbody"
++	fi
++	if [ "${KWEMU_AOT:-0}" = 1 ]; then
++		printf '%s' " --export-if-defined=kw_aot_stats_ptr --export-if-defined=kw_aot_stats_bytes --export-if-defined=kw_aot_reset --export-if-defined=kw_aot_arm"
++	fi
++}
+ 
+ # kwemu_obj up|smp: the kwemu library to link into that kernel (empty for
+ # the stub). The SMP kernel's is built with atomics (kernel.md, SMP), into
+@@ -247,7 +262,7 @@ kwemu_obj() {
+ 		# Always run it: zig build is incremental and keeps libkwemu.a current
+ 		# (also after a `zig build` or `zig build test` without the JIT option).
+ 		need_zig
+-		(cd "$root" && "$zig" build "$(kwemu_jit_flag)" "${flags[@]}" --prefix "$prefix" >&2) || return 1
++		(cd "$root" && "$zig" build "$(kwemu_jit_flag)" "$(kwemu_aot_flag)" "${flags[@]}" --prefix "$prefix" >&2) || return 1
+ 		k="$prefix/lib/libkwemu.a"
+ 	fi
+ 	if [ ! -f "$k" ]; then
+@@ -285,7 +300,7 @@ kernel_stamps() {
+ 			git -C "$ksrc" --no-optional-locks diff --binary HEAD
+ 			(cd "$ksrc" && git --no-optional-locks ls-files -z -o --exclude-standard | xargs -0r sha256sum)
+ 			digest_files "$root" src include build.zig build.zig.zon kernel/patches/llvm kernel/tools/fake-llvm
+-			echo "zig $("${zig:-zig}" version 2>/dev/null) jit ${KWEMU_JIT:-1} stats ${KWEMU_STATS:-0}"
++			echo "zig $("${zig:-zig}" version 2>/dev/null) jit ${KWEMU_JIT:-1} stats ${KWEMU_STATS:-0}$([ "${KWEMU_AOT:-0}" = 1 ] && printf ' aot 1')"
+ 		} | sha256sum | cut -c1-12
+ 	)"
+ 	when="$({
+@@ -344,6 +359,11 @@ build_kernel() {
+ 	local make_cmd=(make -C "$ksrc" O="$out" ARCH=wasm
+ 		LLVM="$root/kernel/tools/fake-llvm/" REAL_LLVM="$toolchain/"
+ 		CROSS_COMPILE=wasm64-unknown-unknown- HOSTCC=gcc KWEMU="$kwemu")
++	local extra_exp
++	extra_exp="$(kwemu_vmlinux_exports)"
++	if [ -n "$extra_exp" ]; then
++		make_cmd+=("LDFLAGS_vmlinux+=$extra_exp")
++	fi
+ 	# The wrapper (python3) and Kbuild find clang/wasm-ld through REAL_LLVM.
+ 	mkdir -p "$out"
+ 	# (Re)configure when there is no .config or a fragment changed since, and
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index 4bb72fc..c1a11be 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -11,6 +11,8 @@
+ const std = @import("std");
+ const core = @import("../cpu/core.zig");
+ const kwemu = @import("../emu/kwemu.zig");
++const hot = @import("../emu/hot.zig");
++const aot = @import("../emu/aot.zig");
+ const c = @import("common.zig");
+ const decode = @import("decode.zig");
+ const branch = @import("branch.zig");
+@@ -150,6 +152,19 @@ pub fn exportAbi() void {
+     if (kwemu.stats_on) @export(&kw_debug_stats, .{ .name = "kw_debug_stats" });
+     if (kwemu.stats_on and @import("../emu/jitcore.zig").enabled)
+         @export(&kwemu.kw_debug_cpu_of_jit_buf, .{ .name = "kw_debug_cpu_of_jit_buf" });
++    if (kwemu.stats_on) {
++        @export(&hot.kw_hot_ptr, .{ .name = "kw_hot_ptr" });
++        @export(&hot.kw_hot_bytes, .{ .name = "kw_hot_bytes" });
++        @export(&hot.kw_hot_reset, .{ .name = "kw_hot_reset" });
++        @export(&hot.kw_hot_bodies_ptr, .{ .name = "kw_hot_bodies_ptr" });
++        @export(&hot.kw_hot_nbody, .{ .name = "kw_hot_nbody" });
++    }
++    if (aot.enabled) {
++        @export(&aot.kw_aot_stats_ptr, .{ .name = "kw_aot_stats_ptr" });
++        @export(&aot.kw_aot_stats_bytes, .{ .name = "kw_aot_stats_bytes" });
++        @export(&aot.kw_aot_reset, .{ .name = "kw_aot_reset" });
++        @export(&aot.kw_aot_arm, .{ .name = "kw_aot_arm" });
++    }
+ }
+ 
+ fn kw_debug_run_ref(cpu: *Cpu, regs: *Regs) callconv(.c) u32 {
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index 99e1f23..44f3d0b 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -27,6 +27,8 @@ const kwemu = @import("../emu/kwemu.zig");
+ const jc = @import("../emu/jitcore.zig");
+ const jit = @import("jit/emit.zig");
+ const tel = @import("tel.zig");
++const hot = @import("../emu/hot.zig");
++const aot = @import("../emu/aot.zig");
+ const Op = ops.Op;
+ const Cpu = kwemu.Cpu;
+ const Block = kwemu.Block;
+@@ -277,7 +279,10 @@ pub fn trapEvent(cpu: *Cpu, regs: *Regs) u32 {
+ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+     const start = cpu.budget;
+     var left = start;
++    var heat_b: if (kwemu.stats_on) ?*const Block else void = if (kwemu.stats_on) null else {};
++    var heat_left: if (kwemu.stats_on) u64 else void = if (kwemu.stats_on) 0 else {};
+     defer {
++        if (comptime kwemu.stats_on) if (heat_b) |hb| hot.note(cpu, hb, heat_left - left);
+         cpu.budget = left;
+         cpu.icount +%= start - left;
+     }
+@@ -297,6 +302,12 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+     var xk: u32 = 0;
+     var xb: *const Block = undefined;
+     while (true) {
++        if (comptime kwemu.stats_on) {
++            if (heat_b) |hb| {
++                hot.note(cpu, hb, heat_left - left);
++                heat_b = null;
++            }
++        }
+         if (left == 0) return stopEvent(cpu, .budget, .budget, 0);
+         const b = cpu.lookupIn(Blocks, regs.pc) catch |e| return switch (e) {
+             error.Misaligned => event(cpu, .misaligned, 0, regs.pc, 0),
+@@ -315,6 +326,10 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         if (b.ninsn > left and cpu.priv.a64.tel_soft != 0) return stopEvent(cpu, .budget, .budget, 0);
+         if (b.ninsn > left) {
+             // Single-step: the budget ends inside this block.
++            if (comptime kwemu.stats_on) {
++                heat_b = b;
++                heat_left = left;
++            }
+             kwemu.count(cpu, "single_steps", 1);
+             const e = decode.step(s) catch {
+                 cpu.priv.smc = 0;
+@@ -341,6 +356,10 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         }
+         kwemu.count(cpu, "blocks", 1);
+         kwemu.count(cpu, "block_insns", b.ninsn);
++        if (comptime kwemu.stats_on) {
++            heat_b = b;
++            heat_left = left;
++        }
+         left -= b.ninsn;
+         var blk = b;
+         var first: [*]const Op = arena + cpu.opIndex(blk.op);
+@@ -348,6 +367,24 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         // Budget runOps may spend on further self-loop passes.
+         var cap = left;
+         if (kwemu.stats_on) axReason(cpu, Ax.never);
++        if (aot.enabled) {
++            if (aot.tryEnter(cpu, blk, x, left, cpu.aotKey(blk.pc))) |got| {
++                const jl = @min(left, jc.max_jl);
++                const ret = got.ret;
++                left = left - jl + (ret >> 8);
++                aot.noteRet(ret, got.nops, got.ninsn, jl);
++                const code: u32 = @intCast(ret & 0xff);
++                if (code >= jc.code_done) {
++                    if (code >= jc.code_side) left += blk.ninsn - (code - jc.code_side + 1);
++                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, blk.pc);
++                    _ = epochCheck(cpu);
++                    continue;
++                }
++                // Handed back before op `code`: the ops finish the pass.
++                o = first + code;
++                cap = 0;
++            }
++        }
+         if (jc.enabled) {
+             const go = jit.C.ready(cpu, blk);
+             if (go == .again) {
+@@ -355,6 +392,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                 // be gone. Nothing of it ran; take it back and look it up
+                 // again (jitcore.zig, windowClose).
+                 left += blk.ninsn;
++                if (comptime kwemu.stats_on) heat_b = null;
+                 continue;
+             }
+             if (go == .compiled) {
+diff --git a/src/aot_emit.zig b/src/aot_emit.zig
+new file mode 100644
+index 0000000..7add479
+--- /dev/null
++++ b/src/aot_emit.zig
+@@ -0,0 +1,133 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 Ivar Vong
++//! Offline AOT emitter (wasm64). JS host provides unkernel.kw_host_jit_*
++//! (caps = mem32|simd, compile unused). Maps recorded pages, emits one
++//! block at a time through jit/emit.zig emitModule, copies the module out.
++
++const std = @import("std");
++const kwemu = @import("emu/kwemu.zig");
++const mach = @import("a64/machine.zig");
++const tier = @import("a64/tier.zig");
++const emit = @import("a64/jit/emit.zig");
++const Machine = mach.Machine;
++
++var heap: []align(4096) u8 = &.{};
++var heap_used: usize = 0;
++
++fn bump(len: usize, al: usize) []u8 {
++    const a = @max(al, 1);
++    heap_used = std.mem.alignForward(usize, heap_used, a);
++    const start = heap_used;
++    heap_used += len;
++    if (heap_used > heap.len) @trap();
++    return heap[start..][0..len];
++}
++
++const Bump = struct {
++    fn alloc(_: *anyopaque, len: usize, al: std.mem.Alignment, _: usize) ?[*]u8 {
++        return bump(len, @as(usize, 1) << @intFromEnum(al)).ptr;
++    }
++    fn resize(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) bool {
++        return false;
++    }
++    fn remap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
++        return null;
++    }
++    fn free(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize) void {}
++};
++
++const vtable = std.mem.Allocator.VTable{
++    .alloc = Bump.alloc,
++    .resize = Bump.resize,
++    .remap = Bump.remap,
++    .free = Bump.free,
++};
++const gpa: std.mem.Allocator = .{ .ptr = undefined, .vtable = &vtable };
++
++var machine: Machine = undefined;
++var ready: bool = false;
++var page_buf: [4096]u8 = undefined;
++var mapped: [64]u64 = @splat(0);
++var nmapped: usize = 0;
++var last_ninsn: u32 = 0;
++var last_nops: u32 = 0;
++var last_len: u32 = 0;
++
++fn growHeap() void {
++    if (heap.len != 0) return;
++    const want: usize = 24 << 20;
++    const pages = want / 65536;
++    const old = @wasmMemoryGrow(0, pages);
++    if (old < 0) @trap();
++    const begin_unaligned: usize = @intCast(old * 65536);
++    const begin = std.mem.alignForward(usize, begin_unaligned, 4096);
++    const end: usize = @intCast((@as(i64, old) + pages) * 65536);
++    heap = @as([*]align(4096) u8, @ptrFromInt(begin))[0 .. end - begin];
++}
++
++export fn aot_init() void {
++    growHeap();
++    heap_used = 0;
++    nmapped = 0;
++    mapped = @splat(0);
++    machine = Machine.initSize(gpa, 2 << 20) catch @trap();
++    ready = true;
++}
++
++export fn aot_page_ptr() u64 {
++    return @intFromPtr(&page_buf);
++}
++
++export fn aot_load_page(va: u64) i32 {
++    if (!ready) return -1;
++    const page = va & ~@as(u64, 0xfff);
++    var i: usize = 0;
++    while (i < nmapped) : (i += 1) {
++        if (mapped[i] == page) {
++            @memcpy(machine.at(page)[0..4096], &page_buf);
++            machine.cpu.flushAll();
++            return 0;
++        }
++    }
++    if (nmapped == mapped.len) return -2;
++    const pa = machine.frame();
++    @memcpy(machine.bytes(pa), &page_buf);
++    machine.map(page, pa, 2 | 8); // R | X
++    mapped[nmapped] = page;
++    nmapped += 1;
++    return 0;
++}
++
++export fn aot_last_ninsn() u32 {
++    return last_ninsn;
++}
++export fn aot_last_nops() u32 {
++    return last_nops;
++}
++export fn aot_last_len() u32 {
++    return last_len;
++}
++
++export fn aot_emit_ptr() u64 {
++    if (!ready) return 0;
++    return @intFromPtr(&machine.cpu.priv.jit.buf);
++}
++
++export fn aot_emit(pc: u64) i32 {
++    if (!ready) return -1;
++    last_ninsn = 0;
++    last_nops = 0;
++    last_len = 0;
++    const cpu = machine.cpu;
++    const b = cpu.lookupIn(tier.Blocks, pc) catch return -2;
++    const all = emit.ops(cpu, b);
++    var limit: usize = all.len;
++    const n = emit.C.emitModule(cpu, b, null, &limit) catch |e| switch (e) {
++        error.Unsupported => return -3,
++        error.Overflow => return -4,
++    };
++    last_ninsn = b.ninsn;
++    last_nops = @intCast(limit);
++    last_len = @intCast(n);
++    return @intCast(n);
++}
+diff --git a/src/emu/aot.zig b/src/emu/aot.zig
+new file mode 100644
+index 0000000..b9f4f56
+--- /dev/null
++++ b/src/emu/aot.zig
+@@ -0,0 +1,185 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 Ivar Vong
++//! Bundled AOT dispatch for pre-translated guest blocks. Off unless
++//! -Dkwemu-aot. Keys are (page content hash, page offset). The host
++//! provides aot.kw_aot_enter / kw_aot_caps; enter is a wasm function
++//! of a module instantiated on the kernel's memory. Not part of the ABI.
++
++const kwemu = @import("kwemu.zig");
++const jc = @import("jitcore.zig");
++const Cpu = kwemu.Cpu;
++const Block = kwemu.Block;
++const options = @import("kwemu_options");
++const builtin = @import("builtin");
++
++pub const enabled = (if (@hasDecl(options, "aot")) options.aot else false) and builtin.cpu.arch == .wasm64;
++
++// Placeholder: 16-byte empty AOTC header (0 pages). A workload corpus is
++// written over this file only in a local emit tree, not in the default repo.
++const catalog = if (enabled) @embedFile("aot_catalog.bin") else "";
++const miss: u64 = 0xffff_ffff_ffff_ffff;
++
++const Page = extern struct { hash: u64, n: u32, first: u32 };
++const Ent = extern struct { off: u16, fn_id: u16, ninsn: u16, nops: u16 };
++
++pub const Stats = extern struct {
++    fills: u64 = 0,
++    fill_hits: u64 = 0,
++    lookups: u64 = 0,
++    hits: u64 = 0,
++    insns: u64 = 0,
++    handbacks: u64 = 0,
++    invalidations: u64 = 0,
++    misses: u64 = 0,
++};
++
++pub var stats: Stats = .{};
++/// 0 until the host arms after pinning ASLR (libc pages would otherwise
++/// hit the corpus at the wrong VA).
++pub var armed: u32 = 0;
++var zero: u32 = 0;
++var caps_asked: u32 = 0;
++var caps: u32 = 0;
++
++fn pages() []const Page {
++    const n = stdU32(catalog, 8);
++    const p: [*]const Page = @ptrCast(@alignCast(catalog[16..].ptr));
++    return p[0..n];
++}
++fn ents() []const Ent {
++    const np = stdU32(catalog, 8);
++    const nb = stdU32(catalog, 12);
++    const off = 16 + np * 16;
++    const p: [*]const Ent = @ptrCast(@alignCast(catalog[off..].ptr));
++    return p[0..nb];
++}
++fn stdU32(s: []const u8, o: usize) u32 {
++    return @as(u32, s[o]) | @as(u32, s[o + 1]) << 8 | @as(u32, s[o + 2]) << 16 | @as(u32, s[o + 3]) << 24;
++}
++
++fn fnv(page: u64) u64 {
++    var h: u64 = 0xcbf29ce484222325;
++    const p: [*]allowzero const u8 = @ptrFromInt(@as(usize, @intCast(page)));
++    for (0..4096) |i| {
++        h ^= p[i];
++        h *%= 0x100000001b3;
++    }
++    return h;
++}
++
++fn pageIndex(hash: u64) ?u32 {
++    const ps = pages();
++    var lo: usize = 0;
++    var hi: usize = ps.len;
++    while (lo < hi) {
++        const mid = lo + (hi - lo) / 2;
++        if (ps[mid].hash < hash) lo = mid + 1 else if (ps[mid].hash > hash) hi = mid else return @intCast(mid);
++    }
++    return null;
++}
++
++fn findEnt(pi: u32, off: u16) ?Ent {
++    const p = pages()[pi];
++    const es = ents()[p.first..][0..p.n];
++    var lo: usize = 0;
++    var hi: usize = es.len;
++    while (lo < hi) {
++        const mid = lo + (hi - lo) / 2;
++        if (es[mid].off < off) lo = mid + 1 else if (es[mid].off > off) hi = mid else return es[mid];
++    }
++    return null;
++}
++
++/// Value stored in XTlb._pad on an exec fill: page index + 1, or `miss`.
++pub fn pageKey(host_page: u64) u64 {
++    if (comptime !enabled) return 0;
++    stats.fills += 1;
++    const h = fnv(host_page);
++    if (pageIndex(h)) |i| {
++        stats.fill_hits += 1;
++        return i + 1;
++    }
++    return miss;
++}
++
++pub fn clearKey() u64 {
++    return 0;
++}
++
++pub fn onInvalidate() void {
++    if (comptime !enabled) return;
++    stats.invalidations += 1;
++}
++
++fn hostCaps() u32 {
++    if (comptime !enabled) return 0;
++    if (caps_asked == 0) {
++        const H = struct {
++            extern "aot" fn kw_aot_caps() u32;
++        };
++        caps = H.kw_aot_caps();
++        caps_asked = 1;
++    }
++    return caps;
++}
++
++pub fn resetHost() void {
++    if (comptime !enabled) return;
++    caps_asked = 0;
++    caps = 0;
++    armed = 0;
++    stats = .{};
++}
++
++pub fn tryEnter(cpu: *Cpu, b: *const Block, x: [*]u64, left: u64, key: u64) ?struct { ret: u64, nops: u16, ninsn: u16 } {
++    if (comptime !enabled) return null;
++    if (armed == 0 or hostCaps() == 0) return null;
++    if (key == 0 or key == miss) {
++        stats.misses += 1;
++        return null;
++    }
++    stats.lookups += 1;
++    const e = findEnt(@intCast(key - 1), @truncate(b.pc & 0xfff)) orelse {
++        stats.misses += 1;
++        return null;
++    };
++    const jl = @min(left, jc.max_jl);
++    const irqp: u64 = if (cpu.irq_pending) |p| @intFromPtr(p) else @intFromPtr(&zero);
++    const H = struct {
++        extern "aot" fn kw_aot_enter(id: u64, x: u64, cpu: u64, irqp: u64, jl: u64) u64;
++    };
++    const ret = H.kw_aot_enter(e.fn_id, @intFromPtr(x), @intFromPtr(cpu), irqp, jl);
++    stats.hits += 1;
++    return .{ .ret = ret, .nops = e.nops, .ninsn = e.ninsn };
++}
++
++pub fn noteRet(ret: u64, nops: u16, ninsn: u16, jl: u64) void {
++    if (comptime !enabled) return;
++    const code: u32 = @intCast(ret & 0xff);
++    const left_jl = ret >> 8;
++    if (code >= jc.code_done) {
++        var n: u64 = ninsn;
++        n += jl -% left_jl;
++        if (code >= jc.code_side) {
++            const k = code - jc.code_side;
++            if (k + 1 < ninsn) n -= ninsn - (k + 1);
++        }
++        stats.insns += n;
++    } else {
++        stats.handbacks += 1;
++        stats.insns += nops;
++    }
++}
++
++pub fn kw_aot_stats_ptr() callconv(.c) u32 {
++    return @intCast(@intFromPtr(&stats));
++}
++pub fn kw_aot_stats_bytes() callconv(.c) u32 {
++    return @intCast(@sizeOf(Stats));
++}
++pub fn kw_aot_reset() callconv(.c) void {
++    stats = .{};
++}
++pub fn kw_aot_arm() callconv(.c) void {
++    armed = 1;
++}
+diff --git a/src/emu/aot_catalog.bin b/src/emu/aot_catalog.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d0d9096fc7bef21ee150c3b25c245d7512285c4
+GIT binary patch
+literal 16
+OcmZ?t4{>H>KmY&`%mFC?
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/emu/hot.zig b/src/emu/hot.zig
+new file mode 100644
+index 0000000..90dab85
+--- /dev/null
++++ b/src/emu/hot.zig
+@@ -0,0 +1,161 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 Ivar Vong
++//! Local-only heat recorder for an AOT prototype (-Dkwemu-stats).
++//! Counts retired instructions per decoded-block entry (host page + entry pc)
++//! and per code page, with a content hash of the 4 KiB page. Not part of the
++//! ABI. BSS lives outside struct kw_cpu so KW_CPU_SIZE is unchanged.
++
++const kwemu = @import("kwemu.zig");
++const Cpu = kwemu.Cpu;
++const Block = kwemu.Block;
++
++pub const enabled = kwemu.stats_on;
++const page_mask: u64 = 0xfff;
++const nblks = 16384;
++const npages = 4096;
++
++pub const Blk = extern struct {
++    host_page: u64 = 0,
++    pc: u64 = 0,
++    hash: u64 = 0,
++    insns: u64 = 0,
++    entries: u64 = 0,
++    ninsn: u32 = 0,
++};
++
++pub const Page = extern struct {
++    host_page: u64 = 0,
++    phys: u64 = 0,
++    hash: u64 = 0,
++    insns: u64 = 0,
++    entries: u64 = 0,
++    body: u32 = 0xffff_ffff,
++    _pad: u32 = 0,
++};
++
++pub const Store = extern struct {
++    nblk: u32 = 0,
++    npage: u32 = 0,
++    overflow_insns: u64 = 0,
++    overflow_entries: u64 = 0,
++    overflow_pages: u64 = 0,
++    nbody: u32 = 0,
++    _pad: u32 = 0,
++    blks: [nblks]Blk = [_]Blk{.{}} ** nblks,
++    pages: [npages]Page = [_]Page{.{}} ** npages,
++};
++
++const max_bodies = 256;
++pub var store: if (enabled) Store else struct {} = .{};
++pub var bodies: if (enabled) [max_bodies][4096]u8 else void = if (enabled) undefined else {};
++
++fn fnv(page: u64) u64 {
++    var h: u64 = 0xcbf29ce484222325;
++    const p: [*]allowzero const u8 = @ptrFromInt(@as(usize, @intCast(page)));
++    for (0..4096) |i| {
++        h ^= p[i];
++        h *%= 0x100000001b3;
++    }
++    return h;
++}
++
++fn mix(a: u64, b: u64) u64 {
++    var x = a *% 0x9E3779B97F4A7C15;
++    x ^= b *% 0xBF58476D1CE4E5B9;
++    x = (x ^ (x >> 33)) *% 0x94D049BB133111EB;
++    return x ^ (x >> 29);
++}
++
++pub fn reset() void {
++    if (comptime !enabled) return;
++    store = .{};
++}
++
++pub fn note(cpu: *Cpu, b: *const Block, n: u64) void {
++    if (comptime !enabled) return;
++    if (n == 0) return;
++    const host_page = b.host & ~page_mask;
++    if (host_page == 0) {
++        store.overflow_insns += n;
++        store.overflow_entries += 1;
++        return;
++    }
++    const pc = b.pc;
++    const s = &store;
++
++    var i: usize = @intCast(mix(host_page, pc) & (nblks - 1));
++    var probes: usize = 0;
++    var slot: ?*Blk = null;
++    while (probes < 32) : (probes += 1) {
++        const e = &s.blks[i];
++        if (e.entries == 0) {
++            e.host_page = host_page;
++            e.pc = pc;
++            e.hash = fnv(host_page);
++            e.ninsn = b.ninsn;
++            s.nblk += 1;
++            slot = e;
++            break;
++        }
++        if (e.host_page == host_page and e.pc == pc) {
++            slot = e;
++            break;
++        }
++        i = (i + 1 + probes) & (nblks - 1);
++    }
++    if (slot) |e| {
++        e.insns += n;
++        e.entries += 1;
++    } else {
++        s.overflow_insns += n;
++        s.overflow_entries += 1;
++    }
++
++    var j: usize = @intCast(mix(host_page, 0) & (npages - 1));
++    probes = 0;
++    var pslot: ?*Page = null;
++    while (probes < 32) : (probes += 1) {
++        const e = &s.pages[j];
++        if (e.entries == 0) {
++            e.host_page = host_page;
++            e.phys = host_page -% cpu.phys_base;
++            e.hash = fnv(host_page);
++            if (s.nbody < max_bodies) {
++                const src: [*]const u8 = @ptrFromInt(@as(usize, @intCast(host_page)));
++                @memcpy(bodies[s.nbody][0..], src[0..4096]);
++                e.body = s.nbody;
++                s.nbody += 1;
++            }
++            s.npage += 1;
++            pslot = e;
++            break;
++        }
++        if (e.host_page == host_page) {
++            pslot = e;
++            break;
++        }
++        j = (j + 1 + probes) & (npages - 1);
++    }
++    if (pslot) |e| {
++        e.insns += n;
++        e.entries += 1;
++    } else {
++        s.overflow_pages += n;
++    }
++}
++
++pub fn kw_hot_ptr() callconv(.c) u32 {
++    return if (comptime enabled) @intCast(@intFromPtr(&store)) else 0;
++}
++pub fn kw_hot_bytes() callconv(.c) u32 {
++    return if (comptime enabled) @intCast(@sizeOf(Store)) else 0;
++}
++pub fn kw_hot_reset() callconv(.c) void {
++    reset();
++}
++pub fn kw_hot_bodies_ptr() callconv(.c) u32 {
++    return if (comptime enabled) @intCast(@intFromPtr(&bodies)) else 0;
++}
++pub fn kw_hot_nbody() callconv(.c) u32 {
++    return if (comptime enabled) store.nbody else 0;
++}
+diff --git a/src/emu/kwemu.zig b/src/emu/kwemu.zig
+index 5b361d5..312a814 100644
+--- a/src/emu/kwemu.zig
++++ b/src/emu/kwemu.zig
+@@ -136,6 +136,7 @@ const mark_wild = std.math.maxInt(u64);
+ 
+ const a64_state = @import("../a64/state.zig");
+ const a64_tier = @import("../a64/tier.zig");
++const aot = @import("aot.zig");
+ /// One slot of the op arena; the ISA views the arena as its own 16-byte
+ /// op type (`opArena`).
+ pub const Slot = extern struct { lo: u64, hi: u64 };
+@@ -361,13 +362,20 @@ pub const Cpu = extern struct {
+     pub fn icInvalidate(self: *Cpu, va: u64) void {
+         const vpn = va >> page_shift;
+         for (self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2]) |*e| {
+-            if (e.tag == vpn and e.gen != 0) e.gen = self.newGen();
++            if (e.tag == vpn and e.gen != 0) {
++                e.gen = self.newGen();
++                if (comptime aot.enabled) e._pad = aot.clearKey();
++            }
+         }
+         if (self.hostPageOf(va)) |page| {
+             if (self.isMarked(page)) {
+                 for (&self.priv.tlb_x) |*e| {
+-                    if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) e.gen = self.newGen();
++                    if (e.gen != 0 and e.tag != invalid_tag and (e.tag << page_shift) +% e.add == page) {
++                        e.gen = self.newGen();
++                        if (comptime aot.enabled) e._pad = aot.clearKey();
++                    }
+                 }
++                if (comptime aot.enabled) aot.onInvalidate();
+             }
+         }
+         self.priv.smc = 1;
+@@ -471,7 +479,10 @@ pub const Cpu = extern struct {
+             .exec => {
+                 const x = self.priv.tlb_x[2 * i ..][0..2];
+                 if (x[0].tag != invalid_tag) x[1] = x[0];
+-                x[0] = .{ .tag = vpn, .add = add, .gen = self.newGen() };
++                x[0] = if (comptime aot.enabled)
++                    .{ .tag = vpn, .add = add, .gen = self.newGen(), ._pad = aot.pageKey(host) }
++                else
++                    .{ .tag = vpn, .add = add, .gen = self.newGen() };
+             },
+         }
+         return host;
+@@ -506,6 +517,15 @@ pub const Cpu = extern struct {
+         return self.execGen(pc);
+     }
+ 
++    /// AOT page key stashed on the exec-TLB fill of pc's page (0 if none).
++    pub fn aotKey(self: *Cpu, pc: u64) u64 {
++        const vpn = pc >> page_shift;
++        const x = self.priv.tlb_x[2 * @as(usize, @intCast(vpn & (tlb_n - 1))) ..][0..2];
++        if (x[0].tag == vpn) return x[0]._pad;
++        if (x[1].tag == vpn) return x[1]._pad;
++        return 0;
++    }
++
+     /// Host address of `va` for a write of `len` bytes that stays in the
+     /// page; handles stores into pages with decoded code.
+     fn writeHost(self: *Cpu, va: u64, len: u64) core.Error!u64 {
+@@ -599,9 +619,12 @@ pub const Cpu = extern struct {
+         if (m.mask & bits != 0) {
+             m.mask &= ~bits;
+             for (&self.priv.tlb_x) |*e| {
+-                if (e.gen != 0 and (m.key == mark_wild or (e.tag << page_shift) +% e.add == page))
++                if (e.gen != 0 and (m.key == mark_wild or (e.tag << page_shift) +% e.add == page)) {
+                     e.gen = self.newGen();
++                    if (comptime aot.enabled) e._pad = aot.clearKey();
++                }
+             }
++            if (comptime aot.enabled) aot.onInvalidate();
+             self.priv.smc = 1;
+         }
+         return m.mask != 0;
+@@ -968,6 +991,7 @@ pub fn clearReservation(cpu: *Cpu) void {
+ /// ask the new host for its JIT, then drop every decoded block.
+ pub fn hostReset(cpu: *Cpu) void {
+     if (jc.enabled) jc.forgetHost(cpu);
++    if (comptime aot.enabled) aot.resetHost();
+     cpu.resetCache();
+ }
+ 

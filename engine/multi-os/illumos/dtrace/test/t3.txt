@@ -1,0 +1,11 @@
+== vtime 20
+syscall::openat:entry,syscall::openat:return { probename; timestamp; vtimestamp; }
+== fbt-unix 300 aggsize=1900000
+fbt:unix::entry { @[probefunc] = count(); }
+== fbt-all-count 300
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }
+== fbt-all 300 aggsize=1900000
+fbt::: { @[probemod, probefunc, probename] = count(); }
+== fbt-all-stack 100 aggsize=1900000
+fbt::: { @a = max(stackdepth); @["caller"] = count(); }

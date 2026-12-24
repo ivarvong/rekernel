@@ -1,0 +1,3 @@
+10 of 10 seeds end the same in one go and in random pieces, with another compiler, in another process
+10 of 10 also in every byte of the module; 10 different end states; 10 different orders in Redis
+67 s, kernel alpine

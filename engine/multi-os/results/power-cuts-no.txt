@@ -1,0 +1,5 @@
+cut 1 at 593.000 ms: Redis had confirmed 12, after the reboot it has 0  LOST
+cut 2 at 558.000 ms: Redis had confirmed 6, after the reboot it has 0  LOST
+cut 3 at 620.000 ms: Redis had confirmed 18, after the reboot it has 0  LOST
+cut 4 at 585.000 ms: Redis had confirmed 11, after the reboot it has 0  LOST
+appendfsync no: confirmed writes lost in 4 of 4 power cuts

@@ -1,0 +1,349 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 00:00:00 +0000
+Subject: [PATCH] kwemu: an instruction observer
+
+A tracer wants to see what a program compares, copies and jumps on, and
+not only which system calls it makes. With -Dkwemu-obs (KWEMU_OBS=1) the
+emulator asks the host at the start of each kw_run whether to watch. If
+so, it calls the host before every user instruction, with its address and
+its word. The registers and the memory are the guest's, which the host
+can read by itself.
+
+Watching must not change the run. So the answer lives in a local variable
+and nowhere in the guest's memory, and a watched kw_run goes through the
+same steps and counters as another. It only takes another dispatch loop
+and stays out of compiled code.
+
+The kernel then imports unkernel.kw_obs_{task,enter,insn,counter,leave}.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/build.zig b/build.zig
+index 8521157..2cba043 100644
+--- a/build.zig
++++ b/build.zig
+@@ -57,8 +57,10 @@ pub fn build(b: *std.Build) void {
+     const a64_fuzz = b.option(u32, "kwemu-a64-fuzz", "kwemu: programs in the A64 tier-vs-reference block fuzz of zig build test (default: 0 = 300)") orelse 0;
+     const a64_fuzz_seed = b.option(u64, "kwemu-a64-fuzz-seed", "kwemu: first seed of the A64 block fuzz (default: 1)") orelse 1;
+     const aot = b.option(bool, "kwemu-aot", "kwemu: bundled AOT dispatch (aot.zig; default: false)") orelse false;
+-    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, aot);
+-    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, aot);
++    // The host's instruction observer (src/a64/obs.zig).
++    const obs = b.option(bool, "kwemu-obs", "kwemu: ask the host, per kw_run, whether to be told of every instruction; needs the unkernel.kw_obs_* host imports (default: false)") orelse false;
++    const kw_opts_mod = kwOptions(b, stats, jit, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, aot, obs);
++    const kw_opts_jit_mod = if (jit) kw_opts_mod else kwOptions(b, stats, true, jit_threshold, jit_grow, a64_ref, a64_fuzz, a64_fuzz_seed, aot, obs);
+     const wasm64 = b.resolveTargetQuery(.{
+         .cpu_arch = .wasm64,
+         .os_tag = .freestanding,
+@@ -232,13 +234,14 @@ pub fn build(b: *std.Build) void {
+     test_step.dependOn(&a64_e2e.step);
+ }
+ 
+-fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, aot: bool) *std.Build.Module {
++fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64, aot: bool, obs: bool) *std.Build.Module {
+     const o = b.addOptions();
+     o.addOption(bool, "a64_ref", a64_ref);
+     o.addOption(u32, "a64_fuzz", a64_fuzz);
+     o.addOption(u64, "a64_fuzz_seed", a64_fuzz_seed);
+     o.addOption(bool, "stats", stats);
+     o.addOption(bool, "jit", jit);
++    o.addOption(bool, "obs", obs);
+     o.addOption(u32, "jit_threshold", jit_threshold);
+     o.addOption(u32, "jit_grow", jit_grow);
+     o.addOption(bool, "aot", aot);
+diff --git a/kernel/build.sh b/kernel/build.sh
+index 23f2131..2b77c20 100755
+--- a/kernel/build.sh
++++ b/kernel/build.sh
+@@ -95,6 +95,8 @@
+ #   KWEMU_JIT=0    build those libraries without the JIT tier (-Dkwemu-jit=false; the
+ #                  kernel then imports no unkernel.kw_host_jit_*; ignored with KWEMU=).
+ #                  Default 1
++#   KWEMU_OBS=1    build those libraries with the instruction observer (-Dkwemu-obs; the kernel
++#                  then imports unkernel.kw_obs_{task,enter,insn,counter,leave}). Default 0
+ #   KWEMU_STATS=1  build the UP library with -Dkwemu-stats into vendor/build/kwemu-stats
+ #                  (what `stats` sets; ignored with KWEMU=)
+ #   JOBS=n         parallelism (default: nproc)
+@@ -225,6 +227,9 @@ prepare_kernel_tree() {
+ kwemu_jit_flag() {
+ 	if [ "${KWEMU_JIT:-1}" = 0 ]; then echo -Dkwemu-jit=false; else echo -Dkwemu-jit=true; fi
+ }
++kwemu_obs_flag() {
++	if [ "${KWEMU_OBS:-0}" = 1 ]; then echo -Dkwemu-obs=true; else echo -Dkwemu-obs=false; fi
++}
+ kwemu_aot_flag() {
+ 	if [ "${KWEMU_AOT:-0}" = 1 ]; then echo -Dkwemu-aot=true; else echo -Dkwemu-aot=false; fi
+ }
+@@ -262,7 +267,7 @@ kwemu_obj() {
+ 		# Always run it: zig build is incremental and keeps libkwemu.a current
+ 		# (also after a `zig build` or `zig build test` without the JIT option).
+ 		need_zig
+-		(cd "$root" && "$zig" build "$(kwemu_jit_flag)" "$(kwemu_aot_flag)" "${flags[@]}" --prefix "$prefix" >&2) || return 1
++		(cd "$root" && "$zig" build "$(kwemu_jit_flag)" "$(kwemu_aot_flag)" "$(kwemu_obs_flag)" "${flags[@]}" --prefix "$prefix" >&2) || return 1
+ 		k="$prefix/lib/libkwemu.a"
+ 	fi
+ 	if [ ! -f "$k" ]; then
+@@ -300,7 +305,7 @@ kernel_stamps() {
+ 			git -C "$ksrc" --no-optional-locks diff --binary HEAD
+ 			(cd "$ksrc" && git --no-optional-locks ls-files -z -o --exclude-standard | xargs -0r sha256sum)
+ 			digest_files "$root" src include build.zig build.zig.zon kernel/patches/llvm kernel/tools/fake-llvm
+-			echo "zig $("${zig:-zig}" version 2>/dev/null) jit ${KWEMU_JIT:-1} stats ${KWEMU_STATS:-0}$([ "${KWEMU_AOT:-0}" = 1 ] && printf ' aot 1')"
++			echo "zig $("${zig:-zig}" version 2>/dev/null) jit ${KWEMU_JIT:-1} stats ${KWEMU_STATS:-0}$([ "${KWEMU_AOT:-0}" = 1 ] && printf ' aot 1')$([ "${KWEMU_OBS:-0}" = 1 ] && printf ' obs 1')"
+ 		} | sha256sum | cut -c1-12
+ 	)"
+ 	when="$({
+diff --git a/src/a64/obs.zig b/src/a64/obs.zig
+new file mode 100644
+index 0000000..d10479e
+--- /dev/null
++++ b/src/a64/obs.zig
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//! The instruction observer: a host that wants to see what user code compares
++//! (rather than only where it goes) gets one call before every user
++//! instruction, with its address and its word, and one at each end of a
++//! kw_run. Everything else it needs is in the guest's registers, which it can
++//! read itself, since it has the kernel's memory.
++//!
++//! It can also ask for less: only the ends of each kw_run (where system calls
++//! are, with their arguments and, at the next entry, their results) and the
++//! reads of the counter register, which give a program the time without a
++//! system call. Those cost nothing in between, and compiled code still runs.
++//!
++//! The observer must not be able to change the run, and whether there is one
++//! must not show in guest memory. So nothing here is stored: kw_run asks the
++//! host each time (kw_obs_enter), and the answer lives in a wasm local. The
++//! blocks, their ops, the TLBs and every counter go through the same steps
++//! either way; an observed kw_run only differs in the dispatch loop it uses
++//! (opexec.runOps, `observed`) and in not entering compiled code.
++//!
++//! kw_obs_insn is called before the instruction, with its effects still to
++//! come. One that faults or traps is seen again when it is run again, so the
++//! number of calls between kw_obs_enter and kw_obs_leave is the number of
++//! instructions retired (the difference of the two icounts), plus one if the
++//! last one did not retire. A host that checks that sum knows that it missed
++//! nothing.
++
++const builtin = @import("builtin");
++const options = @import("kwemu_options");
++
++/// -Dkwemu-obs, and only in the kernel's build (wasm64): the native library
++/// has no host to ask.
++pub const enabled = options.obs and builtin.cpu.arch == .wasm64;
++
++const host = struct {
++    /// The kernel is about to run user code of this task (kwtel.c,
++    /// kw_tel_enter; pid, tgid and the parent's tgid in the first pid
++    /// namespace: a vfork()ed child runs before its parent returns).
++    extern "unkernel" fn kw_obs_task(tid: u32, tgid: u32, parent: u32) void;
++    /// A kw_run begins: observe it? Bit 0: every instruction; bit 1: its end
++    /// and counter reads. `x` = &regs.x[0] (struct kw_regs).
++    extern "unkernel" fn kw_obs_enter(x: u64, cpu: u64, icount: u64) u32;
++    /// The instruction `inst` at `pc` is about to run.
++    extern "unkernel" fn kw_obs_insn(pc: u64, inst: u32) void;
++    /// MRS CNTVCT_EL0 at `pc` (not retired yet) is about to give `value`.
++    extern "unkernel" fn kw_obs_counter(pc: u64, value: u64) void;
++    /// The observed kw_run ends with event `ev` (enum kw_event_kind).
++    extern "unkernel" fn kw_obs_leave(icount: u64, ev: u32) void;
++};
++
++/// The kernel's call, exported by run.zig.
++pub fn task(tid: u32, tgid: u32, parent: u32) callconv(.c) void {
++    if (enabled) host.kw_obs_task(tid, tgid, parent);
++}
++pub const insns: u32 = 1;
++pub inline fn enter(x: [*]u64, cpu: *const anyopaque, icount: u64) u32 {
++    return if (enabled) host.kw_obs_enter(@intFromPtr(x), @intFromPtr(cpu), icount) else 0;
++}
++pub inline fn insn(pc: u64, inst: u32) void {
++    if (enabled) host.kw_obs_insn(pc, inst);
++}
++pub inline fn counter(mode: u32, pc: u64, value: u64) void {
++    if (enabled and mode != 0) host.kw_obs_counter(pc, value);
++}
++pub inline fn leave(mode: u32, icount: u64, ev: u32) void {
++    if (enabled and mode != 0) host.kw_obs_leave(icount, ev);
++}
+diff --git a/src/a64/opexec.zig b/src/a64/opexec.zig
+index 540e322..7d149c9 100644
+--- a/src/a64/opexec.zig
++++ b/src/a64/opexec.zig
+@@ -19,6 +19,7 @@ const ops = @import("ops.zig");
+ const decode = @import("decode.zig");
+ const tier = @import("tier.zig");
+ const tel = @import("tel.zig");
++const obs = @import("obs.zig");
+ const kwemu = @import("../emu/kwemu.zig");
+ const Op = ops.Op;
+ const H = ops.H;
+@@ -661,17 +662,31 @@ inline fn word(o: [*]const Op) u64 {
+ /// interrupt is pending and no other CPU invalidated code (the poll at
+ /// every block end); anything that could invalidate the block itself (a
+ /// store into decoded code, IC IVAU) ends it with .stop.
+-pub fn runOps(o0: [*]const Op, x: [*]u64, cpu: *Cpu, end_pc: u64, pc0: u64, n: u64, left0: u64) Exit {
++///
++/// `observed` (obs.zig): tell the host of each instruction before it runs;
++/// `o0` is then the block's first op. `raw`: the block's words, one per
++/// instruction. The result goes through `out` so that both kinds leave it in
++/// the same place: a return slot each would show in the dead part of the
++/// kernel's stack, and so in a digest of guest memory.
++pub fn runOps(comptime observed: bool, out: *Exit, o0: [*]const Op, x: [*]u64, cpu: *Cpu, end_pc: u64, pc0: u64, n: u64, left0: u64, raw: [*]const u32) void {
+     @setEvalBranchQuota(10000);
+     var left = left0;
+     var o = o0;
+     var w = word(o);
++    var pc = pc0;
+     // One central dispatch (a plain loop around the switch); see kwemu.md.
+     // What follows an op that does not continue is outside the switch, so
+     // `inline else` does not copy it into every kind that can leave
+     // (a64/performance.md, Rejected designs: the smaller function runs cold
+     // code 4-8% faster).
+     while (true) {
++        if (observed) {
++            const h: H = @enumFromInt(@as(u8, @truncate(w)));
++            if (h != .goto) {
++                obs.insn(pc, raw[(@intFromPtr(o) - @intFromPtr(o0)) / @sizeOf(Op)]);
++                pc = ops.nextPc(o[0], pc);
++            }
++        }
+         const r: Next = switch (@as(H, @enumFromInt(@as(u8, @truncate(w))))) {
+             inline else => |h| blk: {
+                 if (kwemu.stats_on) {
+@@ -688,9 +703,11 @@ pub fn runOps(o0: [*]const Op, x: [*]u64, cpu: *Cpu, end_pc: u64, pc0: u64, n: u
+                 x[ops.zr] = 0;
+                 o = o0;
+                 w = word(o);
++                pc = pc0;
+                 continue;
+             }
+-            return .{ .next = r, .op = o, .left = left };
++            out.* = .{ .next = r, .op = o, .left = left };
++            return;
+         }
+         o += 1;
+         w = word(o);
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index c1a11be..f940805 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -18,6 +18,7 @@ const decode = @import("decode.zig");
+ const branch = @import("branch.zig");
+ const tier = @import("tier.zig");
+ const tel = @import("tel.zig");
++const obs = @import("obs.zig");
+ const kw_h = @import("kw_h");
+ const options = @import("kwemu_options");
+ 
+@@ -149,6 +150,8 @@ pub fn exportAbi() void {
+     // (tel.zig; the kernel's kwtel.c).
+     @export(&kw_tel_enable, .{ .name = "kw_tel_enable" });
+     @export(&kw_tel_stack, .{ .name = "kw_tel_stack" });
++    // The host's instruction observer (obs.zig): whose instructions come next.
++    @export(&obs.task, .{ .name = "kw_obs_task_is" });
+     if (kwemu.stats_on) @export(&kw_debug_stats, .{ .name = "kw_debug_stats" });
+     if (kwemu.stats_on and @import("../emu/jitcore.zig").enabled)
+         @export(&kwemu.kw_debug_cpu_of_jit_buf, .{ .name = "kw_debug_cpu_of_jit_buf" });
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index 44f3d0b..2258bde 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -27,6 +27,7 @@ const kwemu = @import("../emu/kwemu.zig");
+ const jc = @import("../emu/jitcore.zig");
+ const jit = @import("jit/emit.zig");
+ const tel = @import("tel.zig");
++const obs = @import("obs.zig");
+ const hot = @import("../emu/hot.zig");
+ const aot = @import("../emu/aot.zig");
+ const Op = ops.Op;
+@@ -266,6 +267,11 @@ pub fn trapEvent(cpu: *Cpu, regs: *Regs) u32 {
+     };
+ }
+ 
++/// The raw words of a block, one per instruction (they follow its ops).
++inline fn rawWords(arena: [*]const Op, cpu: *Cpu, b: *const Block) [*]const u32 {
++    return @ptrCast(arena + cpu.opIndex(b.op) + b.n);
++}
++
+ /// kw_run: blocks run compiled (`-Dkwemu-jit`, once hot: jit.C.ready) or
+ /// through `runOps`. Compiled code returns "done" (pc set; a side exit
+ /// refunds the rest of its block here, a region's own side exits did it
+@@ -277,6 +283,15 @@ pub fn trapEvent(cpu: *Cpu, regs: *Regs) u32 {
+ /// towards its compile threshold runs at most the countdown's worth of
+ /// passes in runOps, so its next pass compiles it.
+ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
++    // The host's instruction observer, if it wants this run (obs.zig).
++    const mode = obs.enter(@ptrCast(&regs.x), cpu, cpu.icount);
++    const ev = runMode(cpu, regs, mode);
++    obs.leave(mode, cpu.icount, ev);
++    return ev;
++}
++
++inline fn runMode(cpu: *Cpu, regs: *Regs, mode: u32) u32 {
++    const observed = obs.enabled and mode & obs.insns != 0;
+     const start = cpu.budget;
+     var left = start;
+     var heat_b: if (kwemu.stats_on) ?*const Block else void = if (kwemu.stats_on) null else {};
+@@ -331,6 +346,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                 heat_left = left;
+             }
+             kwemu.count(cpu, "single_steps", 1);
++            if (observed) obs.insn(b.pc, rawWords(arena, cpu, b)[0]);
+             const e = decode.step(s) catch {
+                 cpu.priv.smc = 0;
+                 return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
+@@ -344,6 +360,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                 },
+                 .trap => {
+                     if (h.trap == .counter) {
++                        obs.counter(mode, regs.pc, cpu.icount +% (start - left));
+                         branch.finishCounter(s, cpu.icount +% (start - left));
+                         left -= 1;
+                         continue;
+@@ -367,7 +384,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+         // Budget runOps may spend on further self-loop passes.
+         var cap = left;
+         if (kwemu.stats_on) axReason(cpu, Ax.never);
+-        if (aot.enabled) {
++        if (aot.enabled and !observed) {
+             if (aot.tryEnter(cpu, blk, x, left, cpu.aotKey(blk.pc))) |got| {
+                 const jl = @min(left, jc.max_jl);
+                 const ret = got.ret;
+@@ -395,7 +412,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                 if (comptime kwemu.stats_on) heat_b = null;
+                 continue;
+             }
+-            if (go == .compiled) {
++            if (go == .compiled and !observed) {
+                 const jl = @min(left, jc.max_jl);
+                 xs = jc.slotIndex(blk);
+                 const ret = jc.enter(cpu, blk, x, jl);
+@@ -426,14 +443,18 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+                     ax(cpu, if (dyn) Ax.hb_dyn else Ax.hb_static, 1);
+                     if (first[code].h == .generic) ax(cpu, Ax.hb_class + genClass(first[code].aux()), 1);
+                 }
+-            } else if (blk.jx.st != jc.never) {
++            } else if (go != .compiled and blk.jx.st != jc.never) {
+                 cap = @min(left, blk.jx.st);
+                 if (kwemu.stats_on) axReason(cpu, Ax.countdown);
+             }
+         }
+         x[ops.zr] = 0; // XZR while the ops run (compiled code left pc there)
+         // Self-loop passes that fit `cap` run inside runOps.
+-        const r = opexec.runOps(o, x, cpu, blk.end_pc, blk.pc, blk.ninsn, cap);
++        var r: opexec.Exit = undefined;
++        if (observed)
++            opexec.runOps(true, &r, o, x, cpu, blk.end_pc, blk.pc, blk.ninsn, cap, rawWords(arena, cpu, blk))
++        else
++            opexec.runOps(false, &r, o, x, cpu, blk.end_pc, blk.pc, blk.ninsn, cap, undefined);
+         const passes = cap - r.left;
+         left -= passes;
+         if (jc.enabled and passes != 0) jc.loopDone(blk, passes);
+@@ -465,6 +486,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+             .counter => {
+                 // MRS CNTVCT_EL0: retires with the instructions retired before it.
+                 regs.pc = pcAt(cpu, blk, k);
++                obs.counter(mode, regs.pc, cpu.icount +% (start - left));
+                 branch.finishCounter(s, cpu.icount +% (start - left));
+                 left -= 1;
+             },

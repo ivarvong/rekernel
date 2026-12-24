@@ -1,0 +1,14 @@
+#!/bin/busybox sh
+# /init of the machine: prepares the database, waits for a line on the console, and lets the two shells run.
+# The database is in a RAM disk, or on an ext4 disk if there is one. The line is SALT_CHECK, for control/.
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev; mount -t proc proc /proc; mount -t tmpfs tmpfs /tmp
+exec < /dev/hvc0 > /dev/hvc0 2>&1
+set --; . /bin/sqlite.sh; cd /tmp
+if [ -e /dev/wda ]; then mkdir -p /data; mount -t ext4 /dev/wda /data; cd /data; fi
+prepare; create
+# Which SQLite library does a running shell have in memory? sqlite.ts compares its SHA-256 with the one it means to test.
+sqlite3 :memory: '.shell sha256sum $(grep -o "/lib/libsqlite3.*" /proc/$PPID/maps | sort -u) < /dev/null'
+echo ready; read -r SALT_CHECK; export SALT_CHECK
+race
+echo done; read -r go

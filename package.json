@@ -1,0 +1,11 @@
+{
+  "name": "rekernel",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN THIRD-PARTY.md",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "demo": "node demo/sqlite.ts",
+    "check": "node tools/check-links.mjs"
+  }
+}

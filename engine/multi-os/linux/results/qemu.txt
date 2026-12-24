@@ -1,0 +1,6 @@
+virt redis: the same 16 lines in QEMU and here
+virt check: the same 29 lines in QEMU and here
+virt web: the same 11 lines in QEMU and here
+alpine redis: the same 16 lines in QEMU and here
+alpine check: the same 29 lines in QEMU and here
+alpine web: the same 11 lines in QEMU and here

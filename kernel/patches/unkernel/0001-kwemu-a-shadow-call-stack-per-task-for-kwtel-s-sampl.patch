@@ -1,0 +1,416 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:06:43 -0500
+Subject: [PATCH] kwemu: a shadow call stack per task, for kwtel's samples
+
+kwtel (the Linux patch of that name) records where a program is every N
+instructions, and wants the call stack too. arm64 programs are often
+built without frame pointers, so the stack can't be read from memory.
+The emulator sees every call and return, so it keeps a small stack of
+its own: BL and BLR push, RET pops, in all three tiers (the reference
+loop, the decoded blocks and the JIT).
+
+- kw_tel_enable(), kw_tel_stack(): exports for the kernel. Off, no op is
+  marked, and the decoded and compiled code are what they were.
+- tel_soft: a budget that ends at a sample stops at the start of the
+  block it ends in, and not inside it.
+
+This is the emulator's half of ivarvong/unkernel 838a93e.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/src/a64/branch.zig b/src/a64/branch.zig
+index 4313893..cd90f47 100644
+--- a/src/a64/branch.zig
++++ b/src/a64/branch.zig
+@@ -14,6 +14,7 @@
+ //! SB, DSB nXS, and every system register or SYS operation not listed in
+ //! `sysreg` and `sysOp`.
+ 
++const tel = @import("tel.zig");
+ const c = @import("common.zig");
+ const core = @import("../cpu/core.zig");
+ 
+@@ -30,7 +31,10 @@ pub fn exec(s: c.St, inst: u32) c.Error!c.Exit {
+ 
+ fn branchImm(s: c.St, inst: u32) c.Exit {
+     const off = c.sextN(@as(u64, c.bits(inst, 25, 0)) << 2, 28);
+-    if (c.bit(inst, 31)) s.r.x[30] = s.r.pc +% 4; // BL
++    if (c.bit(inst, 31)) {
++        s.r.x[30] = s.r.pc +% 4; // BL
++        if (s.m.priv.a64.tel_on != 0) tel.push(s.m, s.r.x[30], s.r.sp);
++    }
+     return c.jump(s, s.r.pc +% off);
+ }
+ 
+@@ -63,6 +67,13 @@ fn branchReg(s: c.St, inst: u32) c.Exit {
+         2 => {}, // RET
+         else => return c.ill(s, inst),
+     }
++    // Forced telemetry (tel.zig): the reference loop also runs calls and
++    // returns (a single-stepped block tail, a ptrace step).
++    if (s.m.priv.a64.tel_on != 0) switch (c.bits(inst, 24, 21)) {
++        1 => tel.push(s.m, s.r.x[30], s.r.sp),
++        2 => tel.pop(s.m, target, s.r.sp),
++        else => {},
++    };
+     return c.jump(s, target);
+ }
+ 
+diff --git a/src/a64/jit/branch.zig b/src/a64/jit/branch.zig
+index fbfa391..a2a51f6 100644
+--- a/src/a64/jit/branch.zig
++++ b/src/a64/jit/branch.zig
+@@ -48,6 +48,7 @@ const Block = kwemu.Block;
+ const Region = jc.Region;
+ const W = jc.W;
+ const alu = @import("alu.zig");
++const tel = @import("../tel.zig");
+ 
+ pub const kinds = [_]ops.H{
+     .bcond_x, .cbz_x, .tbz_x, .b_f, .bl_f, .bcond, .cbz, .tbz, .b, .bl, .br, .blr, .goto,
+@@ -68,13 +69,34 @@ pub fn usage(o: Op) Use {
+         .bcond_x, .bcond => .{ .flags_read = true },
+         .cbz_x, .tbz_x, .cbz, .tbz => cm.rd(o.a),
+         .b_f, .b, .goto => .{},
+-        .bl_f, .bl => cm.wr(30),
+-        .br => cm.rd(o.b),
+-        .blr => cm.rd(o.b).with(cm.wr(30)),
++        .bl_f, .bl => if (o.g != 0) cm.wr(30).with(cm.rd(31)) else cm.wr(30),
++        .br => if (o.g != 0) cm.rd(o.b).with(cm.rd(31)) else cm.rd(o.b),
++        .blr => if (o.g != 0) cm.rd(o.b).with(cm.wr(30)).with(cm.rd(31)) else cm.rd(o.b).with(cm.wr(30)),
+         else => unreachable,
+     };
+ }
+ 
++/// Forced telemetry (tel.zig): a marked call or return calls tel.jitTel
++/// (cpu, kind, value, sp) through the table; false without a table, and
++/// the op is handed back to the decoded tier, which keeps the stack.
++fn telCall(e: *Emit, at: At, kind: u64, value: Use_v) bool {
++    if (!e.table) {
++        e.handBack(at.k, at.pc);
++        return false;
++    }
++    e.get(jc.l_cpu);
++    e.k64(kind);
++    switch (value) {
++        .k => |v| e.k64(v),
++        .reg => |r| cm.get(e, r),
++    }
++    cm.get(e, 31);
++    e.callTable(@intFromPtr(&tel.jitTel));
++    e.op(W.drop);
++    return true;
++}
++const Use_v = union(enum) { k: u64, reg: u8 };
++
+ /// x30 of a followed BL: (imm & ~0xfff) + d:e (tier.zig, decode).
+ fn link(o: Op) u64 {
+     return (o.imm & ~@as(u64, 0xfff)) +% (@as(u64, o.d) | (@as(u64, o.e) << 8));
+@@ -145,17 +167,23 @@ pub fn emit(e: *Emit, o: Op, at: At) void {
+         },
+         .b_f => {},
+         .bl_f => {
++            if (o.g != 0 and !telCall(e, at, 0, .{ .k = link(o) })) return;
+             e.k64(link(o));
+             cm.set(e, 30);
+         },
+         .b, .bl, .goto => {
+             if (o.h == .bl) {
++                if (o.g != 0 and !telCall(e, at, 0, .{ .k = at.b.end_pc })) return;
+                 e.k64(at.b.end_pc);
+                 cm.set(e, 30);
+             }
+             if (at.self_loop) e.backEdge(at.b) else e.exit(o.imm, jc.code_done);
+         },
+         .br, .blr => {
++            if (o.g != 0) {
++                const ok = if (o.h == .blr) telCall(e, at, 0, .{ .k = at.b.end_pc }) else telCall(e, at, 1, .{ .reg = o.b });
++                if (!ok) return;
++            }
+             jit.sync(e);
+             // The target first: BLR X30 jumps to the old x30.
+             cm.get(e, o.b);
+diff --git a/src/a64/opexec.zig b/src/a64/opexec.zig
+index f130ee2..540e322 100644
+--- a/src/a64/opexec.zig
++++ b/src/a64/opexec.zig
+@@ -18,6 +18,7 @@ const c = @import("common.zig");
+ const ops = @import("ops.zig");
+ const decode = @import("decode.zig");
+ const tier = @import("tier.zig");
++const tel = @import("tel.zig");
+ const kwemu = @import("../emu/kwemu.zig");
+ const Op = ops.Op;
+ const H = ops.H;
+@@ -609,6 +610,7 @@ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu,
+         .b_f => return .cont,
+         .bl_f => {
+             x[30] = (imm & ~@as(u64, 0xfff)) +% ((w >> 32) & 0xffff);
++            if (fld(w, 7) != 0) tel.push(cpu, x[30], x[31]);
+             return .cont;
+         },
+         .b => {
+@@ -618,16 +620,20 @@ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu,
+         .bl => {
+             x[30] = end_pc;
+             x[ops.zr] = imm;
++            if (fld(w, 7) != 0) tel.push(cpu, end_pc, x[31]);
+             return .done;
+         },
+         .br => {
+-            x[ops.zr] = slot(x, w, 2).*;
++            const t = slot(x, w, 2).*;
++            x[ops.zr] = t;
++            if (fld(w, 7) != 0) tel.pop(cpu, t, x[31]);
+             return .done;
+         },
+         .blr => {
+             const t = slot(x, w, 2).*;
+             x[30] = end_pc;
+             x[ops.zr] = t;
++            if (fld(w, 7) != 0) tel.push(cpu, end_pc, x[31]);
+             return .done;
+         },
+         .goto => {
+diff --git a/src/a64/run.zig b/src/a64/run.zig
+index 0dd2689..4bb72fc 100644
+--- a/src/a64/run.zig
++++ b/src/a64/run.zig
+@@ -15,6 +15,7 @@ const c = @import("common.zig");
+ const decode = @import("decode.zig");
+ const branch = @import("branch.zig");
+ const tier = @import("tier.zig");
++const tel = @import("tel.zig");
+ const kw_h = @import("kw_h");
+ const options = @import("kwemu_options");
+ 
+@@ -142,6 +143,10 @@ pub fn exportAbi() void {
+     // (js/core/jit.ts) needs to read them.
+     @export(&kw_debug_run_ref, .{ .name = "kw_debug_run_ref" });
+     @export(&kw_debug_last_stop, .{ .name = "kw_debug_last_stop" });
++    // Not part of the ABI either: forced telemetry's shadow call stacks
++    // (tel.zig; the kernel's kwtel.c).
++    @export(&kw_tel_enable, .{ .name = "kw_tel_enable" });
++    @export(&kw_tel_stack, .{ .name = "kw_tel_stack" });
+     if (kwemu.stats_on) @export(&kw_debug_stats, .{ .name = "kw_debug_stats" });
+     if (kwemu.stats_on and @import("../emu/jitcore.zig").enabled)
+         @export(&kwemu.kw_debug_cpu_of_jit_buf, .{ .name = "kw_debug_cpu_of_jit_buf" });
+@@ -157,6 +162,17 @@ fn kw_debug_last_stop(cpu: *Cpu, block: *u64) callconv(.c) u32 {
+     block.* = cpu.priv.a64.stop_block;
+     return cpu.priv.a64.stop_tier;
+ }
++/// Forced telemetry (tel.zig): mark call and return ops from now on (drops
++/// all decoded code when it changes); returns the new state.
++fn kw_tel_enable(cpu: *Cpu, on: u32) callconv(.c) u32 {
++    return tel.enable(cpu, on != 0);
++}
++/// The shadow call stack (struct kw_tel_cs) of the task the next kw_run runs, or 0;
++/// bit 0 set: that run's budget ends at a sample (tel_soft).
++fn kw_tel_stack(cpu: *Cpu, cs: u64) callconv(.c) void {
++    cpu.priv.a64.tel_cs = cs & ~@as(u64, 1);
++    cpu.priv.a64.tel_soft = @intCast(cs & 1);
++}
+ /// Word by word through volatile pointers (a struct copy would call memmove).
+ fn kw_debug_stats(cpu: *Cpu, out: *kwemu.Stats) callconv(.c) void {
+     const n = @sizeOf(kwemu.Stats) / 8;
+diff --git a/src/a64/state.zig b/src/a64/state.zig
+index 9ffd762..6da4c53 100644
+--- a/src/a64/state.zig
++++ b/src/a64/state.zig
+@@ -62,4 +62,12 @@ pub const Priv = extern struct {
+     stop_tier: u32 = 0,
+     _stop_pad: u32 = 0,
+     stop_block: u64 = 0,
++    /// Forced telemetry (tel.zig): the current task's shadow call stack
++    /// (struct kw_tel_cs, 0: none), set by the kernel before each kw_run,
++    /// and whether the decoder marks call and return ops.
++    tel_cs: u64 = 0,
++    tel_on: u32 = 0,
++    /// This kw_run's budget ends at a telemetry sample: stop at the start
++    /// of the block it ends in (tier.run) instead of single-stepping into it.
++    tel_soft: u32 = 0,
+ };
+diff --git a/src/a64/tel.zig b/src/a64/tel.zig
+new file mode 100644
+index 0000000..eefd90f
+--- /dev/null
++++ b/src/a64/tel.zig
+@@ -0,0 +1,139 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Copyright (C) 2026 Ivar Vong
++//! Forced telemetry (the kernel's kwtel.c, asm/kwtel.h): a shadow call
++//! stack per guest thread, kept by kwemu on BL, BLR and RET, so the kernel's
++//! instruction samples get exact user stacks without frame pointers or
++//! DWARF. Not part of the ABI (like kw_debug_last_stop): the kernel owns the
++//! stack (`struct kw_tel_cs`, one per task) and names the current task's
++//! before every kw_run (`kw_tel_stack`); kwemu only writes it.
++//!
++//! Off (`kw_tel_enable(cpu, 0)`, the default) nothing changes: the decoder
++//! marks no op and compiled code calls nothing. On, `tier.decode` marks the
++//! call and return ops (`Op.g = mark`: bl, bl_f, blr, and br when the word
++//! is a RET); the decoded tier calls `push`/`pop` for them and the JIT one
++//! helper through the function table (`jitTel`), or hands the op back
++//! without a table. Turning it on or off drops all decoded code.
++//!
++//! Each entry is (return address, sp at the call). Live callers' entries
++//! always have sp >= the current sp, so entries with sp below it belong to
++//! frames that are gone (longjmp, an exception unwind, a coroutine switch):
++//! every push, pop and the kernel's sample drop those first. A RET whose
++//! target is not the top entry's return address is a mismatch (a signal
++//! handler's return to its restorer, a RET used as a jump): the entry stays
++//! and `resync` counts it. Only the bottom `cap` entries are kept (the
++//! roots, which a flame graph needs): deeper calls only count `depth`, and
++//! since their frames lie below the last kept entry's sp, pruning past that
++//! entry drops them all. `lo` is unused (0).
++
++const kwemu = @import("../emu/kwemu.zig");
++const Cpu = kwemu.Cpu;
++
++/// Op.g of a marked op.
++pub const mark: u8 = 1;
++
++/// struct kw_tel_cs (asm/kwtel.h): the header the kernel owns per task.
++pub const Cs = extern struct {
++    depth: u32,
++    lo: u32,
++    resync: u32,
++    /// Entries in `ents` (a power of two).
++    cap: u32,
++    /// Address of u64[2 * cap]: return address, sp.
++    ents: u64,
++    /// Unused (0).
++    pushes: u64,
++    pops: u64,
++};
++
++inline fn cs(cpu: *Cpu) ?*Cs {
++    const a = cpu.priv.a64.tel_cs;
++    if (a == 0) return null;
++    return @ptrFromInt(@as(usize, @intCast(a)));
++}
++
++inline fn ent(s: *Cs, i: u32) [*]u64 {
++    const e: [*]u64 = @ptrFromInt(@as(usize, @intCast(s.ents)));
++    return e + 2 * @as(usize, i);
++}
++
++/// Drop the entries of frames that are gone (sp below the current one).
++inline fn prune(s: *Cs, sp: u64) u32 {
++    var d = s.depth;
++    // Unkept deeper frames are below the last kept one: gone with it.
++    if (d > s.cap and ent(s, s.cap - 1)[1] < sp) d = s.cap;
++    if (d > s.cap) return d;
++    while (d > 0 and ent(s, d - 1)[1] < sp) d -= 1;
++    return d;
++}
++
++/// BL, BLR (and a followed BL): `ret` is the new x30. Inline fast path:
++/// the top entry is live (the usual case), so nothing to prune.
++pub inline fn push(cpu: *Cpu, ret: u64, sp: u64) void {
++    const s = cs(cpu) orelse return;
++    const d = s.depth;
++    if (d > 0 and d <= s.cap and ent(s, d - 1)[1] < sp) return pushSlow(s, ret, sp);
++    if (d < s.cap) {
++        const e = ent(s, d);
++        e[0] = ret;
++        e[1] = sp;
++    }
++    s.depth = d + 1;
++}
++
++noinline fn pushSlow(s: *Cs, ret: u64, sp: u64) void {
++    const d = prune(s, sp);
++    if (d < s.cap) {
++        const e = ent(s, d);
++        e[0] = ret;
++        e[1] = sp;
++    }
++    s.depth = d + 1;
++}
++
++/// RET to `target`. Inline fast path: the top entry is the one returned to.
++pub inline fn pop(cpu: *Cpu, target: u64, sp: u64) void {
++    const s = cs(cpu) orelse return;
++    const d = s.depth;
++    if (d > 0 and d <= s.cap) {
++        const e = ent(s, d - 1);
++        if (e[0] == target and e[1] >= sp) {
++            s.depth = d - 1;
++            return;
++        }
++    }
++    popSlow(s, target, sp);
++}
++
++noinline fn popSlow(s: *Cs, target: u64, sp: u64) void {
++    var d = prune(s, sp);
++    if (d > s.cap) {
++        d -= 1; // an unkept frame: taken on trust
++    } else if (d > 0) {
++        if (ent(s, d - 1)[0] == target) {
++            d -= 1;
++        } else s.resync +%= 1;
++    }
++    s.depth = d;
++}
++
++/// Compiled code's call (jit/branch.zig; type 0 of jitcore's table calls):
++/// kind 0 push, 1 pop.
++pub fn jitTel(cpu: u64, kind: u64, v: u64, sp: u64) callconv(.c) u64 {
++    const cp: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu)));
++    if (kind == 0) push(cp, v, sp) else pop(cp, v, sp);
++    return 0;
++}
++
++/// Is the A64 word a RET (BR, BLR and RET share an op kind)?
++pub inline fn isRet(inst: u32) bool {
++    return inst & 0xfffffc1f == 0xd65f0000;
++}
++
++pub fn enable(cpu: *Cpu, on: bool) u32 {
++    const v: u32 = @intFromBool(on);
++    if (cpu.priv.a64.tel_on != v) {
++        cpu.priv.a64.tel_on = v;
++        cpu.resetCache();
++    }
++    return v;
++}
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index 47798b4..99e1f23 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -26,6 +26,7 @@ const core = @import("../cpu/core.zig");
+ const kwemu = @import("../emu/kwemu.zig");
+ const jc = @import("../emu/jitcore.zig");
+ const jit = @import("jit/emit.zig");
++const tel = @import("tel.zig");
+ const Op = ops.Op;
+ const Cpu = kwemu.Cpu;
+ const Block = kwemu.Block;
+@@ -102,6 +103,14 @@ pub const Blocks = struct {
+                     }
+                 }
+             }
++            // Forced telemetry (tel.zig): mark calls and returns.
++            if (cpu.priv.a64.tel_on != 0) switch (d.op.h) {
++                .bl, .bl_f, .blr => d.op.g = tel.mark,
++                .br => if (tel.isRet(inst)) {
++                    d.op.g = tel.mark;
++                },
++                else => {},
++            };
+             o[n] = d.op;
+             n += 1;
+             if (end or cur & page_mask == 0 or cur & ~page_mask != vpage) break;
+@@ -300,6 +309,10 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+             // up again (jitcore.zig, windowClose).
+             if (jit.C.noteExit(cpu, xs, b)) continue;
+         }
++        // Forced telemetry's sample stops (the kernel set tel_soft for
++        // this kw_run): at the start of the block the budget ends in,
++        // not inside it, so the next run enters a block it knows.
++        if (b.ninsn > left and cpu.priv.a64.tel_soft != 0) return stopEvent(cpu, .budget, .budget, 0);
+         if (b.ninsn > left) {
+             // Single-step: the budget ends inside this block.
+             kwemu.count(cpu, "single_steps", 1);

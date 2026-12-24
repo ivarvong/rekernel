@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:06:43 -0500
+Subject: [PATCH] wasm: kw_defconfig: swap, zswap and zram
+
+A host with little memory for the guest (a Durable Object has about
+128 MB in all) can give it less RAM, and let it swap to a file on its
+data disk with zswap (lz4) in front, or to zram. The port already has a
+swap entry format and software accessed and dirty bits, so this is
+configuration only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/arch/wasm/configs/kw_defconfig b/arch/wasm/configs/kw_defconfig
+index 0a82876ae..4729db8e6 100644
+--- a/arch/wasm/configs/kw_defconfig
++++ b/arch/wasm/configs/kw_defconfig
+@@ -39,7 +39,15 @@ CONFIG_USERFAULTFD=y
+ # CONFIG_BPF_SYSCALL is not set
+ # ELF core dumps, their notes from the ptrace regsets (gdb prog core)
+ CONFIG_COREDUMP=y
+-# CONFIG_SWAP is not set
++# Swap to a file on the data disk with zswap (lz4) in front, or to zram: for a
++# host with little memory for the guest (a Durable Object isolate holds 128 MB)
++CONFIG_SWAP=y
++CONFIG_ZSWAP=y
++CONFIG_ZSWAP_COMPRESSOR_DEFAULT_LZ4=y
++CONFIG_CRYPTO_LZ4=y
++CONFIG_ZRAM=y
++CONFIG_ZRAM_BACKEND_LZ4=y
++CONFIG_ZRAM_DEF_COMP_LZ4=y
+ # CONFIG_COMPAT_BRK is not set
+ # CONFIG_MODULES is not set
+ CONFIG_SECCOMP=y

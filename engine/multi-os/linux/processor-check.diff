@@ -1,0 +1,96 @@
+diff --git a/engine/multi-os/machine/src/cpu.rs b/engine/multi-os/machine/src/cpu.rs
+index 1e5ec0c..04bb519 100644
+--- a/engine/multi-os/machine/src/cpu.rs
++++ b/engine/multi-os/machine/src/cpu.rs
+@@ -3,10 +3,11 @@
+ //! One interpreter loop, no JIT. Nothing here can ask the host anything.
+ use crate::devices::Devices;
+ #[path = "fast.rs"]
+-mod fast;
++pub mod fast;
+ use crate::watch::Watch;
+ 
+ pub const RAM: u64 = 0x4000_0000;
++pub static mut ASID8: bool = false; pub static mut HITS: u64 = 0; pub static mut STALE: std::collections::BTreeMap<(u64, usize, usize, String), (u64, Vec<(u64, u64, u64, u64, u64)>)> = std::collections::BTreeMap::new();
+ const TLB: usize = 1024;
+ 
+ /// Address spaces whose translations are still in the TLB, by the registers that name them, so that a switch
+@@ -173,9 +174,14 @@ impl Cpu {
+     #[inline(always)]
+     pub(crate) fn lookup(&mut self, va: u64, acc: Acc, el: usize) -> R<Result<usize, u64>> {
+         let e = unsafe { *self.tlb.get_unchecked(el * 3 + acc as usize).get_unchecked((va >> 12) as usize % TLB) };
+-        if e.tag == self.tag(va) { return Ok(Ok(va.wrapping_add(e.off) as usize)); }
++        if e.tag == self.tag(va) { self.check(va, acc as usize, el, va.wrapping_add(e.off) as usize); return Ok(Ok(va.wrapping_add(e.off) as usize)); }
+         self.miss(va, acc, el)
+     }
++    /// Test only: what the TLB says against a fresh walk of the tables.
++    fn check(&self, va: u64, acc: usize, el: usize, o: usize) { unsafe {
++        HITS += 1; let a = [Acc::R, Acc::W, Acc::X][acc]; let w = self.walk(va, a, el); if w == Ok(RAM + o as u64) { return; }
++        #[allow(static_mut_refs)] { let k = (va >> 55 & 1, acc, el, match w { Err(c) => format!("fault {c:x}"), Ok(p) => if p.wrapping_sub(RAM) < self.ram.len() as u64 { "another page".into() } else { "a device".into() } }); let e = STALE.entry(k).or_insert((0, vec![])); e.0 += 1; if e.1.len() < 6 && e.1.last().map_or(true, |x: &(u64, u64, u64, u64, u64)| x.0 >> 12 != va >> 12) { e.1.push((va, self.pc, self.sys.ttbr0, self.sys.ttbr1, self.icount)); } }
++    } }
+     /// What a descriptor points to is device memory, by MAIR_EL1. Without translation (0) it is taken as normal memory.
+     fn device(&self, d: u64) -> bool { d != 0 && self.sys.mair >> (8 * (d >> 2 & 7)) & 0xf0 == 0 }
+     fn misaligned(&self, acc: Acc, va: u64) -> Trap { self.fault(acc, self.el, va, 0b100001) }
+@@ -338,7 +344,7 @@ impl Cpu {
+             r if r == sr(3,0,0,4,0) => 0x0000_0011, // PFR0: AArch64 only at EL0 and EL1, FP and SIMD
+             r if r == sr(3,0,0,5,0) => 0x0030_5006, // DFR0: v8 debug, 6 breakpoints, 4 watchpoints; no performance monitors, no trace
+             r if r == sr(3,0,0,6,0) => 1 << 60 | 1 << 16, // ISAR0: RNDR, CRC32
+-            r if r == sr(3,0,0,7,0) => 0x0f00_1022, // MMFR0: 40 bit PA, 16 bit ASID, 4K granule only, little-endian only
++            r if r == sr(3,0,0,7,0) => if unsafe { ASID8 } { 0x0f00_1002 } else { 0x0f00_1022 }, // MMFR0: 40 bit PA, 16 bit ASID, 4K granule only, little-endian only
+             r if r >> 11 == sr(3,0,0,0,0) >> 11 && (r >> 7 & 15) == 0 => 0,
+             r if r == sr(3,1,0,0,1) => 0, r if r == sr(3,1,0,0,0) => 0, r if r == sr(3,1,0,0,7) => 0, // CLIDR, CCSIDR
+             r if r == sr(3,3,0,0,1) => 0x8444_c004, r if r == sr(3,3,0,0,7) => 4 | ((self.el == 0 && s.sctlr >> 14 & 1 == 0) as u64) << 4,
+diff --git a/engine/multi-os/machine/src/fast.rs b/engine/multi-os/machine/src/fast.rs
+index bfa6291..a26cac8 100644
+--- a/engine/multi-os/machine/src/fast.rs
++++ b/engine/multi-os/machine/src/fast.rs
+@@ -4,9 +4,10 @@
+ //! untouched, so that what an instruction means stays written in one place. `Cpu::plain` turns this off.
+ use super::*;
+ 
++pub static mut OPS: u64 = 0; pub static mut OLD: u64 = 0;
+ const PAGE: usize = 1024; // instructions in 4 KB
+ const SLOTS: usize = 1024; // pages of decoded code that are kept: 16 MB
+-#[derive(Clone, Copy)]
++#[derive(Clone, Copy, PartialEq)]
+ #[repr(C)]
+ struct Op { k: K, a: u8, b: u8, c: u8, d: u32, imm: u64 }
+ const NONE: Op = Op { k: K::New, a: 0, b: 0, c: 0, d: 0, imm: 0 };
+@@ -177,16 +178,17 @@ impl Cpu {
+             if pc.wrapping_sub(code) >= len || pc & 3 != 0 {
+                 // Mostly a page that the TLB knows and that is decoded: the short way.
+                 let e = unsafe { *self.tlb.get_unchecked(el * 3 + 2).get_unchecked((pc >> 12) as usize % TLB) }; let o = pc.wrapping_add(e.off) as usize;
+-                let slot = if e.tag == self.tag(pc) && pc & 3 == 0 { self.decoded.of.get(o >> 12).copied().unwrap_or(0) } else { 0 };
++                let slot = if e.tag == self.tag(pc) && pc & 3 == 0 { self.pc = pc; self.check(pc, 2, el, o); self.decoded.of.get(o >> 12).copied().unwrap_or(0) } else { 0 };
+                 if slot != 0 { self.decoded.base = slot as usize - 1; self.code = pc & !4095; self.code_off = e.off; self.code_len = 4096; }
+                 else if let Err(t) = self.turn_to(pc) { n += 1; sync!(); self.trap(t); again!(); continue; }
+                 code = self.code; len = 4096; ops = self.decoded.ops[self.decoded.base].as_mut_ptr();
+             }
+             let at = unsafe { ops.add((pc as usize & 4095) >> 2) }; let mut p = unsafe { *at };
+             if p.k == New { let i = unsafe { (ram.add(pc.wrapping_add(self.code_off) as usize) as *const u32).read_unaligned() }; p = decode(i); unsafe { *at = p; } }
++            else { let i = unsafe { (ram.add(pc.wrapping_add(self.code_off) as usize) as *const u32).read_unaligned() }; unsafe { OPS += 1; if p != decode(i) { OLD += 1; if OLD < 9 { eprintln!("OLD CODE at {pc:x}, word {i:08x}, ttbr0 {:x}, {n}", self.sys.ttbr0); } } } }
+             n += 1;
+             // Where an address is in ram, if the TLB knows and the access stays in one page.
+-            macro_rules! find { ($va:expr, $acc:expr, $n:expr) => {{ let va: u64 = $va; let e = unsafe { *self.tlb.get_unchecked(el * 3 + $acc).get_unchecked((va >> 12) as usize % TLB) }; if e.tag == self.tag(va) && (va & 4095) as usize + $n <= 4096 { Some(va.wrapping_add(e.off) as usize) } else { None } }} }
++            macro_rules! find { ($va:expr, $acc:expr, $n:expr) => {{ let va: u64 = $va; let e = unsafe { *self.tlb.get_unchecked(el * 3 + $acc).get_unchecked((va >> 12) as usize % TLB) }; if e.tag == self.tag(va) && (va & 4095) as usize + $n <= 4096 { sync!(); self.check(va, $acc, el, va.wrapping_add(e.off) as usize); Some(va.wrapping_add(e.off) as usize) } else { None } }} }
+             macro_rules! base { () => { if p.d & 256 != 0 { if self.sp[spx] & 15 != 0 { break_slow!() } self.sp[spx] } else { x!(p.b) } } }
+             macro_rules! ld { ($t:ty, $va:expr) => { match find!($va, 0, std::mem::size_of::<$t>()) { Some(o) => unsafe { (ram.add(o) as *const $t).read_unaligned() }, None => break_slow!() } } }
+             macro_rules! st { ($t:ty, $va:expr, $v:expr) => { match find!($va, 1, std::mem::size_of::<$t>()) { Some(o) => unsafe { (ram.add(o) as *mut $t).write_unaligned($v) }, None => break_slow!() } } }
+diff --git a/engine/multi-os/machine/src/native.rs b/engine/multi-os/machine/src/native.rs
+index 2be521f..56f62c6 100644
+--- a/engine/multi-os/machine/src/native.rs
++++ b/engine/multi-os/machine/src/native.rs
+@@ -6,6 +6,7 @@ use std::io::Write;
+ fn main() {
+     let a: Vec<String> = std::env::args().collect(); let f = |i: usize| std::fs::read(&a[i]).unwrap_or_default();
+     let var = |k: &str| std::env::var(k).unwrap_or_default(); let env: Vec<u8> = var("ENV").split_whitespace().flat_map(|v| [v.as_bytes(), &[0]].concat()).chain(if var("CMD").is_empty() { vec![] } else { [b"rekernel.run=", var("CMD").as_bytes(), &[0]].concat() }).chain([0]).collect();
++    unsafe { wholemachine::cpu::ASID8 = std::env::var("ASID8").is_ok(); }
+     let mut m = wholemachine::machine(var("RAM").parse::<usize>().unwrap_or(128) << 20, &f(1), &f(2), f(3), &env, &std::fs::read(var("MD")).unwrap_or_default(), a[4].parse().unwrap());
+     if !var("INITRD").is_empty() { let d = std::fs::read(var("INITRD")).unwrap(); let at = (m.ram.len() - 0x20_0000 - d.len()) & !4095; m.ram[at..at + d.len()].copy_from_slice(&d); }
+     m.plain = !var("PLAIN").is_empty();
+@@ -16,4 +17,5 @@ fn main() {
+     eprintln!("\n[{:?} pc {:x} el {} elr {:x} esr {:x} far {:x} t {} ns, {} instructions, path {:016x}, {} jumps, {} disk requests, {:.1} M/s]", m.stop, m.pc, m.el, m.sys.elr, m.sys.esr, m.sys.far, m.vtime(), m.icount, m.branches, m.dev.jumps, m.dev.requests, m.icount as f64 / 1e6 / t0.elapsed().as_secs_f64());
+     for o in &m.odd { eprintln!("undefined here: {o}"); }
+     if !var("OUT").is_empty() { std::fs::write(var("OUT"), &m.dev.disk).unwrap(); }
++    #[allow(static_mut_refs)] unsafe { use wholemachine::cpu::*; eprintln!("{} hits checked, {} decoded instructions checked, {} old", HITS, fast::OPS, fast::OLD); for (k, (n, v)) in STALE.iter() { eprintln!("STALE {k:?} {n}"); for e in v { eprintln!("   va {:x} pc {:x} ttbr0 {:x} ttbr1 {:x} at {}", e.0, e.1, e.2, e.3, e.4); } } }
+ }

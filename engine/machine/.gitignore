@@ -1,0 +1,4 @@
+.cache/
+guest/build/
+node_modules/
+!wasm/hash.wasm

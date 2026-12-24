@@ -1,0 +1,7 @@
+ok  virt: the usual date
+ok  virt: 1970, as without our init
+ok  virt: a date of the caller's, May 2033
+ok  alpine: the usual date
+ok  alpine: 1970, as without our init
+ok  alpine: a date of the caller's, May 2033
+all ok

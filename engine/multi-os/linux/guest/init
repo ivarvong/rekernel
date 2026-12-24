@@ -1,0 +1,7 @@
+#!/bin/sh
+# The machine has no clock that knows the date, so Linux starts in 1970. The date here is made up: $date, seconds since 1970,
+# which the kernel hands on from its command line (date=...). It is the same in every run.
+# date=0 leaves the clock in 1970.
+[ "${date:=1798761600}" -gt 0 ] && date -u -s "@$date" > /dev/null; unset date
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null; mount -t tmpfs tmp /tmp
+echo "up: $(uname -a)"; cat /etc/alpine-release; ls / | tr "\n" " "; echo; . /run.sh; echo "end $?"; poweroff -f

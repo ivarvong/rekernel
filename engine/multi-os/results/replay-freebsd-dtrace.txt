@@ -1,0 +1,4 @@
+sh dtrace-test.sh
+3 of 3 seeds the same twice, 3 in every byte of the module; 3 different end states, 3 different outputs
+planted one random bit: 1 of 1 noticed, 0 in the output; missed: none
+54 s

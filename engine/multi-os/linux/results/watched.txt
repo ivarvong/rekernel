@@ -1,0 +1,3 @@
+the same end with 3809 calls and 8188 stacks watched, seed 4: {"time":3330467557,"instructions":242597870,"path":"-110fc3a3d1de43ae","console":"7cabc40420941ed7","jumps":6142,"disk":0,"ram":"2cd6115e15f5ce24"}; 4.1 s and 4.7 s
+the same end with 3811 calls and 8167 stacks watched, seed 5: {"time":3284919106,"instructions":242616116,"path":"ba6a6d14fde9616","console":"c08a5473a9ff73a0","jumps":6097,"disk":0,"ram":"2b7648fd28ce0316"}; 3.5 s and 4.7 s
+the same end with 3806 calls and 16332 stacks watched, seed 3: {"time":6518090740,"instructions":484815993,"path":"2372c94b81df0f5a","console":"9ff20e3f6497c98c","jumps":12096,"disk":0,"ram":"b862c136801a43ca"}; 6.1 s and 6.2 s

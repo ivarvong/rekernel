@@ -1,0 +1,110 @@
+== 1. The original, built on this computer
+4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b  /tmp/bootstrap/original/machine.wasm
+1397ab0c93d2bd576867b31ffe829d50971c15266289f307bf14b16d370c1448 38207488 Image
+94d66c499252dd6e46ef3002186169666c7b3b987e9d5b70f55290e4757de889 1938028 initrd
+8a1776f2b5f6a7667f3e7fe1986cd653a6a241244e840ea4d4360be5606339e7 1526 machine.dtb
+b968bd8bf58b0e7263cce3b3adb165cbb15aaa5e068055e29bc26ae4c23eb5a1 569888768 disk.img
+1397ab0c93d2bd576867b31ffe829d50971c15266289f307bf14b16d370c1448 38207488 Image
+94d66c499252dd6e46ef3002186169666c7b3b987e9d5b70f55290e4757de889 1938028 initrd
+fd9b4f5b21581c95a362a0c6392d5420ead52efcc89ae671e1cba33095ff8e42 1526 machine.dtb
+b968bd8bf58b0e7263cce3b3adb165cbb15aaa5e068055e29bc26ae4c23eb5a1 569888768 disk.img
+
+== 2. The original builds the copy
+machine 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b, seed 1
+Linux 7.3.11-0-virt aarch64
+[0.24] start
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-unknown-linux-musl
+release: 1.100.1
+LLVM version: 23.1.5
+  … 4.3 G instructions, 1 min
+  … 9.1 G instructions, 2 min
+  … 13.9 G instructions, 3 min
+  … 19.4 G instructions, 4 min
+  … 24.1 G instructions, 5 min
+[30.65] compiler ended with 0
+              total        used        free      shared  buff/cache   available
+Mem:            967          58         547           2         361         845
+4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b  /tmp/out/machine.wasm
+[30.76] done
+[   30.762816] reboot: Power down
+
+power off: 30813957644 instructions, 30.8 s of its time, path 3c7abd6345048f2f, memory 21e5e6ea39f37612; here 358 s, 86 M instructions/s
+built inside: 383979 bytes, 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b
+running in:   383979 bytes, 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b
+THE SAME, byte for byte
+the same: /tmp/bootstrap/original/machine.wasm /tmp/bootstrap/copy/machine.wasm
+
+== 3. The original and the copy boot Linux and compile a line of Rust
+machine 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b, seed 7
+Linux 7.3.11-0-virt aarch64
+[0.24] start
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-unknown-linux-musl
+release: 1.100.1
+LLVM version: 23.1.5
+[0.89] compiler ended with 0
+              total        used        free      shared  buff/cache   available
+Mem:            967          40         572           3         355         862
+214ca606f9ed2ad57e748f6ea4357770386e38560d2751037ad925431821dcba  /tmp/out/machine.wasm
+[1.05] done
+[    1.061097] reboot: Power down
+
+power off: 1113555925 instructions, 1.1 s of its time, path 13f39d3b604882b4, memory c6992620594ffc31; here 10 s, 116 M instructions/s
+built inside: 1575459 bytes, 214ca606f9ed2ad57e748f6ea4357770386e38560d2751037ad925431821dcba
+running in:   383979 bytes, 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b
+not the module that it ran in
+power off: 1113555925 instructions, 1.1 s of its time, path 13f39d3b604882b4, memory c6992620594ffc31
+the same instructions, path and memory
+
+== 4. The copy builds itself, with another seed
+machine 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b, seed 2
+Linux 7.3.11-0-virt aarch64
+[0.24] start
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-unknown-linux-musl
+release: 1.100.1
+LLVM version: 23.1.5
+  … 4.4 G instructions, 1 min
+  … 9.7 G instructions, 2 min
+  … 15.2 G instructions, 3 min
+  … 20.4 G instructions, 4 min
+  … 28.0 G instructions, 5 min
+[30.67] compiler ended with 0
+              total        used        free      shared  buff/cache   available
+Mem:            967          61         545           2         361         842
+4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b  /tmp/out/machine.wasm
+[30.78] done
+[   30.786791] reboot: Power down
+
+power off: 30838147617 instructions, 30.8 s of its time, path 7f7fcf4cbe33b574, memory db0fc231b5842568; here 330 s, 93 M instructions/s
+built inside: 383979 bytes, 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b
+running in:   383979 bytes, 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b
+THE SAME, byte for byte
+the same: /tmp/bootstrap/original/machine.wasm /tmp/bootstrap/copy-of-copy/machine.wasm
+
+== 5. Can this fail? One digit of the source changed, built here and inside
+  … 5.1 G instructions, 1 min
+  … 10.6 G instructions, 2 min
+  … 16.5 G instructions, 3 min
+  … 22.8 G instructions, 4 min
+built inside: 383979 bytes, d5005c5b377484814c3024f18f510240b8ab1cdf41776d674be80b8877491da9
+running in:   383979 bytes, 4bd87fc01426fcae74271b5314218dc41d716291296184765428eba3c107b56b
+not the module that it ran in
+the same: /tmp/bootstrap/changed-here/machine.wasm /tmp/bootstrap/changed-inside/machine.wasm
+5 bytes differ from the original, as they should
+
+All five hold.
+
+real	17m50.000s
+user	17m36.746s
+sys	0m8.365s

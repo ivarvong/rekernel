@@ -1,0 +1,10 @@
+== begin 50
+BEGIN { timestamp; execname; pid; "hello from D"; }
+END { probename; }
+== syscall-count 200
+syscall:::entry { @[probefunc] = count(); }
+== syscall-args 50
+syscall::openat:entry { copyinstr(arg1); }
+syscall::openat:return { arg0; errno; }
+syscall::mmap:entry { arg0; arg1; arg2; arg3; arg4; arg5; }
+syscall::getpid:entry { stackdepth; caller; stack(8); ustack(8); uregs[32]; uregs[29]; }

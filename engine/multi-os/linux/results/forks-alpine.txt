@@ -1,0 +1,5 @@
+fork 1: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 294 MB
+fork 2: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 294 MB
+fork 3: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 294 MB
+fork 4: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 294 MB
+67 s, kernel alpine

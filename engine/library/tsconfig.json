@@ -1,0 +1,1 @@
+{ "extends": "../machine/tsconfig.json", "compilerOptions": { "lib": ["es2024", "esnext.disposable", "dom", "dom.iterable"], "noUnusedLocals": true, "customConditions": ["node"] }, "exclude": ["examples/durable-object", "out"], "include": ["src", "test", "examples", "tools"] }

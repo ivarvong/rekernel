@@ -1,0 +1,3 @@
+# The console: one command a line, run by this shell. "exit" powers off.
+PS=; echo "illumos `/sbin/uname -v` on `/sbin/uname -m`"; echo READY
+while read c; do case "$c" in exit*) echo "exit 0"; exit 0;; esac; eval "$c"; echo "= $?"; done

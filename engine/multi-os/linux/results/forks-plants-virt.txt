@@ -1,0 +1,7 @@
+fork 1: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 281 MB
+fork 2: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 281 MB
+fork 3: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 281 MB
+fork 4: two copies equal true, equal to the original that ran on true, 3 different paths and 3 orders from 3 seeds, 281 MB
+planted one look at the clock 1 ns off: 6 of 10 noticed, 2 of them in what the programs printed; missed: number 9057, number 9657, number 10257, number 10457
+planted one bit of one random number, from power on: 9 of 10 noticed, 8 of them in what the programs printed; missed: number 29 (never read)
+84 s, kernel virt

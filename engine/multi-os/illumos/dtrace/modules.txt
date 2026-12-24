@@ -1,0 +1,8 @@
+# what dtrace-arm64.patch adds; build.sh appends these to ../kernel/modules.txt
+aarch64/dtrace
+aarch64/fbt
+aarch64/sdt
+aarch64/systrace
+aarch64/profile
+aarch64/lockstat
+aarch64/fasttrap

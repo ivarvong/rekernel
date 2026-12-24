@@ -1,0 +1,8 @@
+*.wasm
+*.img
+*.o
+node_modules/
+*.log
+.wrangler/
+.DS_Store
+/kernel/out/

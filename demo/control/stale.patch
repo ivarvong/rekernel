@@ -1,0 +1,31 @@
+--- a/sqlite3.c
++++ b/sqlite3.c
+@@ -66654,6 +66654,19 @@
+   assert( pInfo->aReadMark[0]==0 );
+ }
+ 
++/* Added by rekernel. A checkpoint has just locked the log and finds that the log was restarted since it read the header.
++** SQLite 3.51.3 stops here (check-in 3c7a03032). 3.45.1 has no such check and goes on. This says so on stderr, and stops
++** if the environment has SALT_CHECK=1. Nothing before getenv() depends on the setting. */
++static int walStale(Wal *pWal){
++  const char *z;
++  int stop;
++  fprintf(stderr, "stale checkpoint of %u frames\n", pWal->hdr.mxFrame);
++  z = getenv("SALT_CHECK");
++  stop = z && z[0]=='1';
++  if( stop ) walUnlockExclusive(pWal, WAL_READ_LOCK(0), 1);
++  return stop;
++}
++
+ /*
+ ** Copy as much content as we can from the WAL back into the database file
+ ** in response to an sqlite3_wal_checkpoint() request or the equivalent.
+@@ -66747,6 +66760,8 @@
+ 
+     if( pIter
+      && (rc = walBusyLock(pWal,xBusy,pBusyArg,WAL_READ_LOCK(0),1))==SQLITE_OK
++     && (0==memcmp(((WalIndexHdr*)walIndexHdr(pWal))->aSalt, pWal->hdr.aSalt, sizeof(pWal->hdr.aSalt))
++         || !walStale(pWal))
+     ){
+       u32 nBackfill = pInfo->nBackfill;
+       pInfo->nBackfillAttempted = mxSafeFrame; SEH_INJECT_FAULT;

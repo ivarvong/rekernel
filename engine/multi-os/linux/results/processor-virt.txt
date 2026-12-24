@@ -1,0 +1,9 @@
+ok  virt: 240 processes, each sees only its own memory
+ok  virt: 240 processes, each sees only its own memory, kernel hidden from programs
+ok  virt: single step, as gdb uses it
+ok  virt: hardware breakpoints and watchpoints, as gdb uses them
+ok  virt: a crooked stack pointer gets SIGBUS
+ok  virt: a 2 MB page ends as a whole
+ok  virt: tagged pointers read only their own process
+ok  virt: programs from a disk, after their memory was used for other files
+all ok

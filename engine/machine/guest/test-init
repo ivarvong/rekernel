@@ -1,0 +1,51 @@
+#!/bin/busybox sh
+# /init of the test guests: no distro, no login. What to run comes from the command line: run=<what>, me=<n>, nodes=<n>, n=<n>.
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev; mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t tmpfs tmpfs /run
+exec </dev/hvc0 >/dev/hvc0 2>&1
+for a in $(cat /proc/cmdline); do case $a in run=*|me=*|nodes=*|n=*) eval "$a" ;; esac; done
+mkdir -p /data; [ -e /dev/wda ] && mount -t ext4 -o noatime /dev/wda /data
+ip link set lo up
+[ -e /sys/class/net/eth0 ] && { ip addr add 10.0.0.$((me + 1))/24 dev eth0; ip link set eth0 up; }
+# Unmodified arm64 programs (build-apps.sh), where that disk is attached.
+if [ -e /dev/wdb ] && mkdir -p /app /lib && mount -t ext4 -o ro /dev/wdb /app; then
+	ln -s /app/usr/lib/ld-linux-aarch64.so.1 /lib/ld-linux-aarch64.so.1
+	export PATH=/bin:/app/usr/bin LD_LIBRARY_PATH=/app/usr/lib/aarch64-linux-gnu HOME=/data
+fi
+ip=10.0.0.$((${me:-0} + 1))
+echo "test-init: ready ($run)"
+case $run in
+mesh) exec /bin/mesh ${me:-0} ${nodes:-1} ${n:-100} /data ;;
+etcd) # a cluster; every node writes keys of its own and fights over one
+	c=; i=0; while [ $i -lt $nodes ]; do c=$c,n$i=http://10.0.0.$((i + 1)):2380; i=$((i + 1)); done
+	ETCD_UNSUPPORTED_ARCH=arm64 etcd --name n$me --data-dir /data/etcd --initial-cluster ${c#,} --initial-advertise-peer-urls http://$ip:2380 --listen-peer-urls http://$ip:2380 \
+		--advertise-client-urls http://$ip:2379 --listen-client-urls http://0.0.0.0:2379 > /data/etcd.log 2>&1 &
+	export ETCDCTL_API=3 ETCDCTL_ENDPOINTS=http://127.0.0.1:2379
+	i=0; ok=0
+	while [ $i -lt $n ]; do
+		etcdctl --command-timeout=3s put k$me.$i "$(head -c 9 /dev/urandom | base64)" > /dev/null 2>&1 && ok=$((ok + 1))
+		etcdctl --command-timeout=3s put shared $me.$i > /dev/null 2>&1
+		i=$((i + 1))
+	done
+	[ $ok = 0 ] && head -c 1500 /data/etcd.log; echo "etcd $me: $ok of $n writes acknowledged, shared=$(etcdctl get --print-value-only shared)"
+	etcdctl endpoint status
+	sync; echo "etcd $me: done, log $(md5sum < /data/etcd.log)"
+	while :; do sleep 60; done ;;
+redis)
+	redis-server --dir /data --appendonly yes --appendfsync always --save "" --daemonize no > /data/redis.log 2>&1 &
+	until redis-cli ping 2> /dev/null | grep -q PONG; do sleep 0.05; done
+	redis-benchmark -q -c 8 -r 500 -n $n -t set,incr,lpush,zadd | tr '\r' '\n' | grep "per second"
+	redis-cli info stats | grep total_commands; redis-cli config get maxmemory > /dev/null
+	echo "redis: done, keys $(redis-cli dbsize), digest $(redis-cli --raw keys '*' | sort | md5sum), aof $(cat /data/appendonlydir/* | md5sum)"
+	while :; do sleep 60; done ;;
+sqlite)
+	i=0; sqlite3 /data/t.db "pragma journal_mode=wal; create table t(id integer primary key, a, b); create index i on t(b);"
+	while [ $i -lt $n ]; do
+		sqlite3 -cmd ".timeout 20000" /data/t.db "begin immediate; insert into t(a, b) select randomblob(40), random() from (with recursive c(x) as (select 1 union all select x + 1 from c where x < 50) select x from c); delete from t where b % 7 = 0; commit;" &
+		[ $((i % 3)) = 2 ] && wait; i=$((i + 1))
+	done; wait
+	echo "sqlite: done, $(sqlite3 /data/t.db "pragma integrity_check; select count(*), sum(b % 1000003) from t")"
+	while :; do sleep 60; done ;;
+sh | "") exec setsid cttyhack sh ;;
+*) exec /bin/$run ;;
+esac

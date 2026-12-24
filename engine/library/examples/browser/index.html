@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Linux in this page</title>
+<style>:root { color-scheme: light dark } body { font: 15px/1.5 system-ui; max-width: 52rem; margin: 2rem auto; padding: 0 1rem } textarea, pre { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, monospace } pre { white-space: pre-wrap; overflow-wrap: anywhere }</style>
+<h1>Linux in this page</h1>
+<p>A Linux machine that runs in this tab, and on no server. It runs the command, then makes the same run again and compares.</p>
+<textarea id="command" rows="4">uname -a
+head -c 4 /dev/urandom | od -An -tx1
+sleep 3600; date</textarea>
+<p><label>Seed <input id="seed" value="1" size="8"></label> <label>Your own arm64 Linux programs <input id="files" type="file" multiple></label> <button id="run">Run</button></p>
+<pre id="output"></pre>
+<p id="status"></p>
+<details><summary>Programs and files</summary><pre id="events"></pre></details>
+<script type="module">
+	const $ = (id) => document.getElementById(id), worker = new Worker(new URL("worker.ts", import.meta.url), { type: "module" });
+	worker.onerror = (e) => { $("status").textContent = `The worker didn't start: ${e.message ?? "see the console"}`; $("run").disabled = false; };
+	worker.onmessage = ({ data: a }) => {
+		if (a.line !== undefined) return void ($("output").textContent += `${a.line}\n`);
+		$("run").disabled = false;
+		if (a.error !== undefined) return void ($("status").textContent = a.error);
+		$("output").textContent = a.output;
+		$("events").textContent = a.events.join("\n");
+		$("status").textContent = `${a.same ? "The second run was the same" : "THE SECOND RUN WAS ANOTHER"}, state ${a.digest}. Start ${a.took.start} ms, command ${a.took.run} ms, all of it again ${a.took.replay} ms.`;
+	};
+	$("run").onclick = async () => {
+		$("run").disabled = true; $("output").textContent = $("events").textContent = ""; $("status").textContent = "Running.";
+		const files = {};
+		for (const f of $("files").files) files[`/bin/${f.name}`] = new Uint8Array(await f.arrayBuffer());
+		worker.postMessage({ command: $("command").value, seed: $("seed").value, files });
+	};
+</script>

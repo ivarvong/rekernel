@@ -1,0 +1,9 @@
+ok  alpine: 240 processes, each sees only its own memory
+ok  alpine: 240 processes, each sees only its own memory, kernel hidden from programs
+ok  alpine: single step, as gdb uses it
+ok  alpine: hardware breakpoints and watchpoints, as gdb uses them
+ok  alpine: a crooked stack pointer gets SIGBUS
+ok  alpine: a 2 MB page ends as a whole
+ok  alpine: tagged pointers read only their own process
+ok  alpine: a uprobe, as perf uses it
+all ok

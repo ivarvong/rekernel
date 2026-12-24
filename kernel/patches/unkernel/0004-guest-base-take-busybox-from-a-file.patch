@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] guest/base: take busybox from a file
+
+BUSYBOX_STATIC=<file> uses that program in place of the package on
+Alpine's mirror, which keeps only the newest build of a package. The file
+has to be the program of the pinned package: rekernel checks its SHA-256
+before the build.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/guest/base/build.sh b/guest/base/build.sh
+index ef2036d..fffa4a1 100755
+--- a/guest/base/build.sh
++++ b/guest/base/build.sh
+@@ -61,14 +61,15 @@ out="$base_out"
+ src="$guest/base"
+ mkdir -p "$out" "$dl"
+ 
+-fetch_verified "$BUSYBOX_STATIC_URL" "$dl/$BUSYBOX_STATIC_APK" "$BUSYBOX_STATIC_SHA256"
++[ -n "${BUSYBOX_STATIC:-}" ] || fetch_verified "$BUSYBOX_STATIC_URL" "$dl/$BUSYBOX_STATIC_APK" "$BUSYBOX_STATIC_SHA256"
+ stage="$out/base-root"
+ rm -rf "$stage" "$out/base-apk"
+ mkdir -p "$stage/bin" "$out/base-apk"
+ # An apk is gzipped tar segments (signature, control, data); tar reads them
+ # as one archive and warns about apk's own pax headers.
+-tar -xzf "$dl/$BUSYBOX_STATIC_APK" -C "$out/base-apk" bin/busybox.static 2>/dev/null
+-install -m 755 "$out/base-apk/bin/busybox.static" "$stage/bin/busybox"
++# BUSYBOX_STATIC=file: that binary instead (a host that cannot reach Alpine's mirror; e.g. a release bundle's own).
++[ -n "${BUSYBOX_STATIC:-}" ] || tar -xzf "$dl/$BUSYBOX_STATIC_APK" -C "$out/base-apk" bin/busybox.static 2>/dev/null
++install -m 755 "${BUSYBOX_STATIC:-$out/base-apk/bin/busybox.static}" "$stage/bin/busybox"
+ rm -rf "$out/base-apk"
+ # Every applet as a relative link in /bin, so /run/kw-lower/bin works after
+ # the switch whatever the distro has in /bin. The names come from busybox's

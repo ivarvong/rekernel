@@ -1,0 +1,8 @@
+== over 1000 aggsize=1900000
+fbt::a*:entry,fbt::b*:entry,fbt::c*:entry,fbt::d*:entry,fbt::h*:entry,fbt::s*:entry,fbt::t*:entry,fbt::m*:entry { @[probefunc] = count(); }
+fbt:genunix:clock:entry { @["clock ticks"] = count(); }
+== overhead 1000
+fbt:::entry { @["entries"] = count(); }
+fbt:genunix:clock:entry { @["clock ticks"] = count(); }
+BEGIN { timestamp; }
+END { timestamp; }

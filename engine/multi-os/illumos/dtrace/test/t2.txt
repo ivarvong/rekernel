@@ -1,0 +1,24 @@
+== fbt-stackarg 20
+fbt:genunix:vn_openat:entry { arg8; }
+fbt:genunix:sdt_test_args*:entry,fbt:genunix:sdt_test_args*:return { probename; arg0; arg6; }
+== sdt-test 20
+sdt:genunix::test { probefunc; arg0; arg1; arg2; arg3; arg4; arg5; arg6; caller; stackdepth; stack(6); }
+== sdt-all 200
+sdt::: { @[probemod, probefunc, probename] = count(); }
+== sched 100
+sched::: { @[probename] = count(); }
+sched:::on-cpu { self->on = timestamp; }
+sched:::off-cpu /self->on/ { @t[execname] = sum(timestamp - self->on); self->on = 0; }
+proc:::,vminfo:::,io:::,sysinfo::: { @o[probeprov, probename] = count(); }
+== profile 1000
+profile:::profile-997 { @[arg0] = count(); @m["samples"] = count(); }
+profile:::tick-100 { @[probename] = count(); }
+== profile-stack 100
+profile:::profile-97 { arg0; caller; stackdepth; stack(20); }
+== lockstat 100
+lockstat::: { @[probefunc, probename] = count(); }
+== lockstat-caller 20
+lockstat::mutex_enter:adaptive-acquire { @[caller] = count(); @s["stackdepth"] = max(stackdepth); }
+== vtime 50
+syscall:::entry { self->v = vtimestamp; }
+syscall:::return /self->v/ { @[probefunc] = avg(vtimestamp - self->v); self->v = 0; }

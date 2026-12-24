@@ -1,0 +1,603 @@
+dtmini: started
+
+==== begin
+BEGIN { timestamp; execname; pid; "hello from D"; }
+END { probename; }
+----
+  matched 2 probes
+  0      1 dtrace:::BEGIN  14120085488 init 1 hello from D
+  0      2 dtrace:::END  END
+==== end begin
+
+==== syscall-count
+syscall:::entry { @[probefunc] = count(); }
+----
+  matched 211 probes
+  @1 nanosleep  = 1
+  @1 ioctl  = 1
+  @1 uadmin  = 2
+  @1 mmap  = 2
+  @1 openat  = 4
+  @1 getpid  = 14
+==== end syscall-count
+
+==== syscall-args
+syscall::openat:entry { copyinstr(arg1); }
+syscall::openat:return { arg0; errno; }
+syscall::mmap:entry { arg0; arg1; arg2; arg3; arg4; arg5; }
+syscall::getpid:entry { stackdepth; caller; stack(8); ustack(8); uregs[32]; uregs[29]; }
+----
+  matched 4 probes
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ab8 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ab8 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ab8 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ab8 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ab8 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ab8 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ab8 4196152 140737488354928
+  0    118 syscall::openat:entry  /no/such/file
+  0    119 syscall::openat:return  0xffffffffffffffff 2
+  0    118 syscall::openat:entry  /etc/system
+  0    119 syscall::openat:return  11 0
+  0    198 syscall::mmap:entry  4369 8738 13107 17476 21845 26214
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ac4 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ac4 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ac4 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ac4 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ac4 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ac4 4196152 140737488354928
+  0     42 syscall::getpid:entry  1 0xfffffffffe04a208 
+              0xfffffffffe04a208 
+              pid 1
+              0x400738
+              0x400af4
+              0x401ac4 4196152 140737488354928
+  0    118 syscall::openat:entry  /no/such/file
+  0    119 syscall::openat:return  0xffffffffffffffff 2
+  0    118 syscall::openat:entry  /etc/system
+  0    119 syscall::openat:return  12 0
+  0    198 syscall::mmap:entry  4369 8738 13107 17476 21845 26214
+==== end syscall-args
+
+==== fbt-one
+fbt:genunix:vn_openat:entry { arg0; copyinstr(arg0); arg1; arg2; arg3; arg4; arg5; arg6; arg7; caller; stackdepth; stack(10); }
+fbt:genunix:vn_openat:return { arg0; arg1; caller; stackdepth; stack(10); }
+----
+  matched 2 probes
+  0  14759 fbt:genunix:vn_openat:entry  4204672 /no/such/file 0 8193 0 0xffff8000411c7d90 0 18 0 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+  0  14760 fbt:genunix:vn_openat:return  1688 2 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+  0  14759 fbt:genunix:vn_openat:entry  4204688 /etc/system 0 8193 0 0xffff8000411c7d90 0 18 0 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+  0  14760 fbt:genunix:vn_openat:return  1688 0 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+  0  14759 fbt:genunix:vn_openat:entry  4204672 /no/such/file 0 8193 0 0xffff8000411c7d90 0 18 0 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+  0  14760 fbt:genunix:vn_openat:return  1688 2 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+  0  14759 fbt:genunix:vn_openat:entry  4204688 /etc/system 0 8193 0 0xffff8000411c7d90 0 18 0 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+  0  14760 fbt:genunix:vn_openat:return  1688 0 0xfffffffffe703fd4 3 
+              0xfffffffffe703fd4
+              0xfffffffffe70456c
+              0xfffffffffe04a208
+==== end fbt-one
+
+==== fbt-stp
+fbt:genunix:lookuppnat:entry { self->t = timestamp; @["entry"] = count(); }
+fbt:genunix:lookuppnat:return /self->t/ { @["ns", probefunc] = avg(timestamp - self->t); @q[probename] = quantize(timestamp - self->t); self->t = 0; }
+----
+  matched 2 probes
+==== end fbt-stp
+
+==== fbt-lots
+fbt:genunix:vn_*:entry,fbt:genunix:lookup*:entry,fbt:unix:copyin*:entry { @[probefunc, probename] = count(); }
+fbt:genunix:vn_*:return,fbt:genunix:lookup*:return { @[probefunc, probename] = count(); }
+----
+  matched 140 probes
+  @1 vn_openat entry  = 4
+  @1 lookupnameat entry  = 4
+  @1 lookupnameatcred entry  = 4
+  @1 lookuppnatcred entry  = 4
+  @1 lookuppnvp entry  = 4
+  @1 lookuppnvp return  = 4
+  @1 lookuppnatcred return  = 4
+  @1 lookupnameatcred return  = 4
+  @1 lookupnameat return  = 4
+  @1 vn_openat return  = 4
+  @1 vn_updatepath entry  = 4
+  @1 vn_updatepath return  = 4
+  @1 vn_rele entry  = 8
+  @1 vn_rele return  = 8
+==== end fbt-lots
+
+==== error
+syscall::getpid:entry { *(uint64_t *)0x10; }
+syscall::openat:entry { copyinstr(0x7000000); }
+syscall::mmap:entry { *(uint64_t *)0xffff800012345678; }
+ERROR { arg1; arg2; arg3; arg4; arg5; }
+----
+  matched 4 probes
+  cpu 0: 0 drops, 20 errors
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  2 1 12 1 117440512
+  0      3 dtrace:::ERROR  2 1 12 1 117440512
+  0      3 dtrace:::ERROR  3 1 4 1 0xffff800012345678
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  1 1 4 1 16
+  0      3 dtrace:::ERROR  2 1 12 1 117440512
+  0      3 dtrace:::ERROR  2 1 12 1 117440512
+  0      3 dtrace:::ERROR  3 1 4 1 0xffff800012345678
+  status: errors 20 dyndrops 0
+==== end error
+
+==== fbt-stackarg
+fbt:genunix:vn_openat:entry { arg8; }
+fbt:genunix:sdt_test_args*:entry,fbt:genunix:sdt_test_args*:return { probename; arg0; arg6; }
+----
+  matched 3 probes
+  0  14759 fbt:genunix:vn_openat:entry  0xffff800000000015
+  0  14759 fbt:genunix:vn_openat:entry  0xffff800000000015
+  0   8602 fbt:genunix:sdt_test_args:entry  entry 2 0xffff8000411c7df0
+  0   8603 fbt:genunix:sdt_test_args:return  return 44 7
+  0  14759 fbt:genunix:vn_openat:entry  22
+  0  14759 fbt:genunix:vn_openat:entry  0xffff800000000016
+  0   8602 fbt:genunix:sdt_test_args:entry  entry 2 0xffff8000411c7df0
+  0   8603 fbt:genunix:sdt_test_args:return  return 44 7
+==== end fbt-stackarg
+
+==== sdt-test
+sdt:genunix::test { probefunc; arg0; arg1; arg2; arg3; arg4; arg5; arg6; caller; stackdepth; stack(6); }
+----
+  matched 2 probes
+  0  30149 sdt:genunix:sdt_test_args:test  sdt_test_args 1 2 3 4 5 6 7 0xfffffffffe7e6dd4 4 
+              0xfffffffffe7e6dd4
+              0xfffffffffe7e74dc
+              0xfffffffffe7e7774
+              0xfffffffffe04a208
+  0  30148 sdt:genunix:sdt_test_args_tail_call:test  sdt_test_args_tail_call 1 2 3 4 5 6 7 0xfffffffffe7e6dfc 3 
+              0xfffffffffe7e6dfc
+              0xfffffffffe7e7774
+              0xfffffffffe04a208
+  0  30149 sdt:genunix:sdt_test_args:test  sdt_test_args 1 2 3 4 5 6 7 0xfffffffffe7e6dd4 4 
+              0xfffffffffe7e6dd4
+              0xfffffffffe7e74dc
+              0xfffffffffe7e7774
+              0xfffffffffe04a208
+  0  30148 sdt:genunix:sdt_test_args_tail_call:test  sdt_test_args_tail_call 1 2 3 4 5 6 7 0xfffffffffe7e6dfc 3 
+              0xfffffffffe7e6dfc
+              0xfffffffffe7e7774
+              0xfffffffffe04a208
+==== end sdt-test
+
+==== sdt-all
+sdt::: { @[probemod, probefunc, probename] = count(); }
+----
+  matched 1066 probes
+  @1 genunix clock cpu_intrload  = 1
+  @1 genunix taskq_dispatch taskq-enqueue  = 1
+  @1 genunix taskq_thread taskq-exec-start  = 1
+  @1 genunix schedpaging schedpage-calc  = 1
+  @1 genunix taskq_thread taskq-exec-end  = 1
+  @1 genunix fop_open vn-hold  = 2
+  @1 genunix priv_policy_ap priv-ok  = 2
+  @1 genunix sdt_test_args test  = 2
+  @1 genunix sdt_test_args_tail_call test  = 2
+  @1 genunix callout_list_expire callout-start  = 2
+  @1 genunix callout_list_expire callout-end  = 2
+  @1 genunix lookuppnatcred vn-hold  = 4
+  @1 hsfs hsfs_getpage hsfs_compute_ra  = 4
+  @1 genunix dnlc_lookup vn-hold  = 4
+  @1 genunix vn_rele vn-rele  = 8
+  @1 genunix cyclic_expire cyclic-start  = 208
+  @1 genunix cyclic_expire cyclic-end  = 208
+  @1 unix av_dispatch_autovect interrupt-start  = 218
+  @1 unix av_dispatch_autovect interrupt-complete  = 218
+  @1 genunix cyclic_softint cyclic-start  = 231
+  @1 genunix cyclic_softint cyclic-end  = 231
+==== end sdt-all
+
+==== sched
+sched::: { @[probename] = count(); }
+sched:::on-cpu { self->on = timestamp; }
+sched:::off-cpu /self->on/ { @t[execname] = sum(timestamp - self->on); self->on = 0; }
+proc:::,vminfo:::,io:::,sysinfo::: { @o[probeprov, probename] = count(); }
+----
+  matched 174 probes
+  @3 sysinfo inv_swtch  = 1
+  @1 preempt  = 1
+  @1 remain-cpu  = 1
+  @1 sleep  = 1
+  @3 sysinfo idlethread  = 1
+  @1 wakeup  = 1
+  @1 enqueue  = 2
+  @1 dequeue  = 2
+  @3 sysinfo pswitch  = 2
+  @1 off-cpu  = 2
+  @1 on-cpu  = 2
+  @1 tick  = 3
+  @3 sysinfo namei  = 4
+  @2 sched  = 100570256
+==== end sched
+
+==== profile
+profile:::profile-997 { @[arg0] = count(); @m["samples"] = count(); }
+profile:::tick-100 { @[probename] = count(); }
+----
+  matched 2 probes
+  @1 0xfffffffffe04bc5c  = 1
+  @1 0xfffffffffa2d02d4  = 1
+  @1 0xfffffffffe76a9c8  = 1
+  @1 0xfffffffffe05d1a4  = 1
+  @1 0xfffffffffe05d3a8  = 1
+  @1 0xfffffffffe632e10  = 1
+  @1 0xfffffffffe64fa48  = 1
+  @1 0xfffffffffe07af60  = 1
+  @1 0xfffffffffe633244  = 1
+  @1 0xfffffffffe03e430  = 1
+  @1 0xfffffffffe0b34f0  = 1
+  @1 0xfffffffffe60dc88  = 3
+  @1 0xfffffffffe05d1ac  = 7
+  @1 0xfffffffffe04ca7c  = 63
+  @1 tick-100  = 100
+  @1 0xfffffffffe04f604  = 916
+  @2 samples  = 1000
+==== end profile
+
+==== profile-stack
+profile:::profile-97 { arg0; caller; stackdepth; stack(20); }
+----
+  matched 1 probes
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffa257778 0xfffffffffa2580e8 9 
+              0xfffffffffa257778
+              0xfffffffffa2580e8
+              0xfffffffffa255940
+              0xfffffffffa255d4c
+              0xfffffffffe62f6d0
+              0xfffffffffe62f8a4
+              0xfffffffffe62f974
+              0xfffffffffe7d6b24
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+  0  32077 profile:::profile-97  0xfffffffffe04f604 0xfffffffffe0864a0 3 
+              0xfffffffffe04f604
+              0xfffffffffe0864a0
+              0xfffffffffe7e1288
+==== end profile-stack
+
+==== lockstat
+lockstat::: { @[probefunc, probename] = count(); }
+----
+  matched 22 probes
+  @1 rw_enter rw-acquire  = 2
+  @1 rw_exit rw-release  = 2
+  @1 lock_clear spin-release  = 10
+  @1 lock_try spin-acquire  = 17
+  @1 lock_clear_splx spin-release  = 21
+  @1 lock_set spin-acquire  = 224
+  @1 mutex_enter adaptive-acquire  = 292
+  @1 mutex_exit adaptive-release  = 293
+  @1 CLOCK_UNLOCK spin-release  = 327
+  @1 lock_set_spl spin-acquire  = 335
+==== end lockstat
+
+==== lockstat-caller
+lockstat::mutex_enter:adaptive-acquire { @[caller] = count(); @s["stackdepth"] = max(stackdepth); }
+----
+  matched 1 probes
+  (44 keys, the last 40)
+  @1 0xfffffffffe62f6d0  = 1
+  @1 0xfffffffffe62f8a4  = 1
+  @1 0xfffffffffe6309fc  = 1
+  @1 0xfffffffffe0738fc  = 1
+  @1 0xfffffffffe634d70  = 1
+  @1 0xfffffffffe6aa5e0  = 1
+  @1 0xfffffffffe681020  = 1
+  @1 0xfffffffffe6d80bc  = 2
+  @1 0xfffffffffe6d81e8  = 2
+  @1 0xfffffffffe6e79c0  = 2
+  @1 0xfffffffffe6ab3a0  = 2
+  @1 0xfffffffffe6e74f4  = 2
+  @1 0xfffffffffe6e7704  = 2
+  @1 0xfffffffffe81a268  = 2
+  @1 0xfffffffffe817cd0  = 2
+  @1 0xfffffffffe704304  = 2
+  @1 0xfffffffffe638e88  = 2
+  @1 0xfffffffffe6ab238  = 4
+  @1 0xfffffffffe703f8c  = 4
+  @1 0xfffffffffe6da60c  = 4
+  @1 0xfffffffffe0b2f88  = 4
+  @1 0xfffffffffa0ab508  = 4
+  @1 0xfffffffffe033f58  = 4
+  @1 0xfffffffffe7405cc  = 4
+  @1 0xfffffffffe741fc8  = 4
+  @1 0xfffffffffe7405a8  = 4
+  @1 0xfffffffffe69d8cc  = 4
+  @1 0xfffffffffe743708  = 4
+  @1 0xfffffffffe7043c4  = 4
+  @1 0xfffffffffe6da3cc  = 6
+  @1 0xfffffffffe6ab0f8  = 8
+  @1 0xfffffffffe6e7d28  = 8
+  @1 0xfffffffffe6da8c0  = 8
+  @1 0xfffffffffa0a60a8  = 10
+  @1 0xfffffffffe6d5e20  = 10
+  @1 0xfffffffffe6d5d84  = 10
+  @1 0xfffffffffe69d684  = 12
+  @1 0xfffffffffe6d79dc  = 14
+  @2 stackdepth  = 19
+  @1 0xfffffffffe073744  = 23
+==== end lockstat-caller
+
+==== vtime
+syscall:::entry { self->v = vtimestamp; }
+syscall:::return /self->v/ { @[probefunc] = avg(vtimestamp - self->v); self->v = 0; }
+----
+  matched 422 probes
+  @1 nanosleep  = 256688 (average of 1)
+  @1 uadmin  = 56392 (average of 2)
+  @1 mmap  = 7248 (average of 2)
+  @1 openat  = 344264 (average of 4)
+  @1 getpid  = 3049 (average of 14)
+==== end vtime
+
+==== cpus
+profile:::profile-97 { @["samples"] = count(); }
+profile:::tick-100 { @["ticks"] = count(); }
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }
+----
+  matched 29444 probes
+dtmini: stop: error 22
+  @1 samples  = 970
+  @1 ticks  = 1000
+  @1 returns  = 971272
+  @1 entries  = 971289
+  status: errors 0 dyndrops 0 KILLED
+==== end cpus
+
+==== pid-args
+pid1:a.out:ft_add9:entry { arg0; arg1; arg2; arg3; arg4; arg5; arg7; arg8; ustack(6); }
+pid1:a.out:ft_add9:return { arg0; arg1; probefunc; ustack(6); }
+pid1:a.out:ft_tail:entry { arg0; }
+pid1:a.out:ft_tail:return { arg0; arg1; }
+----
+  not traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 0
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 0 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  helper generation 0
+  matched 4 probes
+  traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 0
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 0 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  child 100000: text of ft_add9 0xa9be7bfd, ft_call9 318, ft_usdt 0
+  0  32092 pid1:a.out:ft_add9:entry  101 102 103 104 105 106 108 109 
+              pid 1
+              0x400120
+              0x400174
+              0x400cdc
+              0x4025ac
+  0  32093 pid1:a.out:ft_add9:return  24 318 ft_add9 
+              pid 1
+              0x400138
+              0x400cdc
+              0x4025ac
+  0  32094 pid1:a.out:ft_tail:entry  0
+  0  32095 pid1:a.out:ft_tail:return  12 0
+  0  32094 pid1:a.out:ft_tail:entry  1
+  0  32095 pid1:a.out:ft_tail:return  8 1
+==== end pid-args
+
+==== pid-insns
+pid1:a.out:ft_insns:,pid1:a.out:ft_loop:,pid1:a.out:ft_segv: { @[probefunc] = count(); }
+----
+  matched 275 probes
+  traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 0
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 289 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  child 100001: text of ft_add9 0xa9be7bfd, ft_call9 318, ft_usdt 0
+  @1 ft_segv  = 5
+  @1 ft_insns  = 1182
+  @1 ft_loop  = 120003
+==== end pid-insns
+
+==== pid-usdt
+mini1:a.out:ft_usdt:hit { arg0; arg1; arg2; arg3; probeprov; ustack(4); }
+mini1:a.out:ft_usdt:plain { arg0; arg1; }
+----
+  matched 2 probes
+  traced:
+  ft_call9 318, ft_tail(0) 0, ft_tail(1) 8, ft_usdt 3
+  ft_insns: 41 results, 0 wrong
+  ft_loop: same sum, 0 signals, 0 with a wrong pc
+  ft_segv: returns 5, last fault at ft_segv+8, address ft_segv-0x8fff8
+  child 100002: text of ft_add9 0xa9be7bfd, ft_call9 318, ft_usdt 0
+  0  32090 mini1:a.out:ft_usdt:hit  203 201 210 209 mini1 
+              pid 1
+              0x400638
+              0x400d28
+              0x4025ac
+  0  32091 mini1:a.out:ft_usdt:plain  300 301
+==== end pid-usdt
+
+==== fbt-unix
+fbt:unix::entry { @[probefunc] = count(); }
+----
+  matched 2113 probes
+  (100 keys, the last 40)
+  @1 bcopy  = 43
+  @1 hres_tick  = 320
+  @1 set_freemem  = 320
+  @1 wakeup_pcgs  = 320
+  @1 clock_tick_schedule  = 320
+  @1 clock_tick_execute_common  = 320
+  @1 clock_tick_process  = 320
+  @1 av_clear_softint_pending  = 332
+  @1 cpuset_atomic_del  = 332
+  @1 do_interrupt  = 338
+  @1 cpu_idle_exit  = 338
+  @1 syspic_iack  = 338
+  @1 ddi_get32  = 338
+  @1 syspic_cookie_to_intid  = 338
+  @1 syspic_is_spurious  = 338
+  @1 syspic_intr_enter  = 338
+  @1 syspic_eoi  = 338
+  @1 hilevel_intr_prolog  = 338
+  @1 dispatch_hilevel  = 338
+  @1 av_dispatch_autovect  = 338
+  @1 hilevel_intr_epilog  = 338
+  @1 syspic_intr_deactivate  = 338
+  @1 dosoftint  = 338
+  @1 dispatch_softint  = 346
+  @1 av_dispatch_softvect  = 346
+  @1 dosoftint_epilog  = 346
+  @1 av_set_softint_pending  = 357
+  @1 cpuset_atomic_add  = 357
+  @1 dosoftint_prolog  = 413
+  @1 arch_timer_set_cval  = 676
+  @1 switch_sp_and_call  = 684
+  @1 hr_clock_lock  = 960
+  @1 hr_clock_unlock  = 960
+  @1 av_check_softint_pending  = 1037
+  @1 cpu_in_set  = 1038
+  @1 splx  = 1319
+  @1 do_splx  = 1329
+  @1 splr  = 1330
+  @1 syspic_intr_exit  = 2727
+  @1 ddi_put32  = 3741
+==== end fbt-unix
+
+==== fbt-all-count
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }
+----
+  matched 29442 probes
+dtmini: stop: error 22
+  @1 returns  = 985460
+  @1 entries  = 985472
+  status: errors 0 dyndrops 0 KILLED
+==== end fbt-all-count
+dtmini: done

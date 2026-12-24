@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wasm: kwtel, KW_TEL_EXACT: stop at the instruction, not at
+ its block
+
+With kwtel armed, a user stay whose budget ends at a sample (kw_tel.period)
+stops at the start of the decoded block that the period ends in. Where
+decoded blocks start is almost a function of the instruction stream, but not
+quite: a store into a 64-byte chunk of code that kwemu has marked as decoded
+ends the running block, and the next block then starts right after the store.
+Which chunks are marked depends on the block cache, and after the cache's
+nursery overflows on which blocks the JIT had compiled (their ops are kept,
+so their marks are rebuilt; an interpreted block's are not until it runs
+again). So the same guest could stop a few instructions apart with and
+without the JIT.
+
+A host that sets bit 1 of kw_tel.flags (KW_TEL_EXACT) gets the budget as it
+is: it ends inside the block, single-stepped to the instruction, a function
+of icount alone. Without the bit nothing changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/arch/wasm/include/asm/kwtel.h b/arch/wasm/include/asm/kwtel.h
+index 253f5c1ad..cff69717b 100644
+--- a/arch/wasm/include/asm/kwtel.h
++++ b/arch/wasm/include/asm/kwtel.h
+@@ -31,6 +31,7 @@
+ 
+ /* kw_tel.flags (host) */
+ #define KW_TEL_ON		1
++#define KW_TEL_EXACT		2	/* the CPU stops at the very instruction a period ends at, not at the start of its block */
+ 
+ /* kw_tel_hdr.type */
+ #define KW_TEL_PAD		0
+diff --git a/arch/wasm/kernel/kwtel.c b/arch/wasm/kernel/kwtel.c
+index a5ed902eb..a828a3d08 100644
+--- a/arch/wasm/kernel/kwtel.c
++++ b/arch/wasm/kernel/kwtel.c
+@@ -262,8 +262,14 @@ u64 kw_tel_enter(struct kw_cpu *cpu, bool step)
+ 	 * into it (a stop mid-block makes the next run decode a new block
+ 	 * there, every sample). The sample is then taken at that block's
+ 	 * start: still a pure function of the instruction stream.
++	 *
++	 * Where blocks start is not quite one, though: a store into the 64
++	 * bytes of code that kwemu has decoded ends its block, and what is
++	 * decoded depends on what the JIT kept. A host that must see the same
++	 * stops with and without the JIT sets KW_TEL_EXACT: the budget then
++	 * ends inside the block, at the instruction.
+ 	 */
+-	kw_tel_stack(cpu, cs | (rest ? 1 : 0));
++	kw_tel_stack(cpu, cs | (rest && !(READ_ONCE(kw_tel.flags) & KW_TEL_EXACT) ? 1 : 0));
+ 	return rest;
+ }
+ 

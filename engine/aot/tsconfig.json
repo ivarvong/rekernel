@@ -1,0 +1,1 @@
+{ "extends": "../machine/tsconfig.json", "compilerOptions": { "lib": ["es2024", "esnext.disposable", "dom", "dom.iterable"], "noUnusedLocals": true, "customConditions": ["node"] }, "exclude": ["test/worker.ts"], "include": ["src", "test", "../library/src/kernel.d.ts"] }

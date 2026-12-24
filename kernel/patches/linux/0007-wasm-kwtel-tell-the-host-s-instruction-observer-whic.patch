@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wasm: kwtel: tell the host's instruction observer which task
+ runs next
+
+kwemu, built with -Dkwemu-obs, asks the host at each kw_run whether to be
+told of every user instruction (src/a64/obs.zig). For the host to choose by
+process it must know whose instructions they are.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/arch/wasm/include/asm/kwtel.h b/arch/wasm/include/asm/kwtel.h
+index cff69717b..9085609a9 100644
+--- a/arch/wasm/include/asm/kwtel.h
++++ b/arch/wasm/include/asm/kwtel.h
+@@ -289,6 +289,8 @@ void kw_tel_blk(u64 id, u8 op, u8 phase, u16 dev, u64 sector, u32 bytes, s32 sta
+ /* kwemu, not part of its ABI (src/a64/tel.zig) */
+ u32 kw_tel_enable(struct kw_cpu *cpu, u32 on);
+ void kw_tel_stack(struct kw_cpu *cpu, u64 cs);
++/* The host's instruction observer (src/a64/obs.zig): the task whose user code runs next. */
++void kw_obs_task_is(u32 tid, u32 tgid, u32 parent);
+ #endif
+ 
+ #endif /* !__ASSEMBLY__ */
+diff --git a/arch/wasm/kernel/kwemu_stub.c b/arch/wasm/kernel/kwemu_stub.c
+index ef586478f..fed965b6f 100644
+--- a/arch/wasm/kernel/kwemu_stub.c
++++ b/arch/wasm/kernel/kwemu_stub.c
+@@ -56,3 +56,5 @@ u32 kw_tel_enable(struct kw_cpu *cpu, u32 on)
+ }
+ 
+ void kw_tel_stack(struct kw_cpu *cpu, u64 cs) { }
++
++void kw_obs_task_is(u32 tid, u32 tgid, u32 parent) { }
+diff --git a/arch/wasm/kernel/kwtel.c b/arch/wasm/kernel/kwtel.c
+index a828a3d08..0773fdf16 100644
+--- a/arch/wasm/kernel/kwtel.c
++++ b/arch/wasm/kernel/kwtel.c
+@@ -270,6 +270,9 @@ u64 kw_tel_enter(struct kw_cpu *cpu, bool step)
+ 	 * ends inside the block, at the instruction.
+ 	 */
+ 	kw_tel_stack(cpu, cs | (rest && !(READ_ONCE(kw_tel.flags) & KW_TEL_EXACT) ? 1 : 0));
++	/* The same call whether or not the host observes: it must not show here. */
++	kw_obs_task_is(task_pid_nr(current), task_tgid_nr(current),
++		       task_tgid_nr(rcu_dereference_raw(current->real_parent)));
+ 	return rest;
+ }
+ 

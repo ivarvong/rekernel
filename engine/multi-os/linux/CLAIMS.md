@@ -1,0 +1,34 @@
+# Claims
+
+Ran on December 24, 2026 on one cloud computer: Intel Xeon at 2.1 GHz, 4 cores, Ubuntu 24.04, Node 24.24, Rust 1.100.1, arm64 GCC 13.3.0, QEMU 8.2.2. In Node only. `D` is the folder that `build.sh D` made, from nothing; all commands run in this folder with `LINUX_DIR=D`. The machine is `../machine`, whose module `../build-machine.sh` makes: 4bd87fc0.
+
+| # | Claim | Command | Result |
+|---|---|---|---|
+| 1 | The kernel `virt` is Linux 7.3.4 with nothing changed | `build.sh D` stops unless the source is commit 7595a62d45ee, which the stable tree tags v7.3.4, with no changed file; its configuration is `make virtconfig` | built twice, in two folders: once by hand, from the copy in rekernel-kernel's source archive, and once by `build.sh` from an empty folder, from a copy of the stable tree, given in `LINUX_GIT`. Our computer couldn't reach git.kernel.org, so its address in `build.sh` is untested; the commit is the same check either way. The images differ in 40 bytes, the build IDs of the kernel and of its vDSO |
+| 2 | The kernel `alpine` is the binary that Alpine publishes | `build.sh D` checks the package's SHA-256; `unzboot.py` only unpacks | 7.3.11-0-virt |
+| 3 | Both boot in a module without imports and run Alpine's shell, SQLite 3.54.1 and Redis 8.8.1 | `node one.mjs virt redis`, `node one.mjs alpine redis`; `host.mjs` refuses a module that imports | power off at the end, `end 0` |
+| 4 | Programs answer as in QEMU | `sh qemu.sh KERNEL redis`, `check` and `web`, both kernels. `guest/check.sh` is 25 checks: compression, hashes, floating point, signals, pipes, files, two SQLite databases | 6 of 6 the same: 16 lines for `redis`, 29 for `check`, 11 for `web` |
+| 5 | The same seed gives the same bytes | `node replay.mjs virt 40 4 seeds` and `alpine 10 4 seeds`: from power on, once in one go, once in random pieces, in another process with another V8 compiler, with the clock jumping about 6,000 or 12,000 times | 40 of 40 and 10 of 10, all of the module's memory included; as many different end states and orders in Redis as seeds |
+| 6 | Copies of a running machine go on alike, and part with another seed | `node replay.mjs KERNEL 0 4 forks` | 4 of 4 on each kernel: two copies and the original that ran on are equal in every byte; 3 seeds, 3 paths |
+| 7 | The check can fail | `node replay.mjs virt 0 4 plants`, seed 5 | one bit of one random number: 9 of the 9 that the kernel read; one clock reading 1 ns off: 6 of 10 |
+| 8 | Watching doesn't change the run | `node watched.mjs KERNEL race SEED` | `virt` with seeds 4 and 5, `alpine` with seed 3: the same end, with about 3,810 calls and 8,100 to 16,400 stacks taken |
+| 9 | The trace has every call with its process, and stacks go from the program into the kernel | `node strace.mjs virt redis 1 5003 calls.txt` | 44,753 calls and 76,143 stacks |
+| 10 | One failed write reaches Redis through the real ext4 | `node disk.mjs virt` | the write fails once with an I/O error, ext4 reports it, Redis says "Can't persist AOF for fsync error" and exits. Without it, both databases keep their data, and a second machine started on the disk's bytes finds it |
+| 11 | `fast.rs` does what `cpu.rs` does | `PLAIN=1` against nothing, native, seed 7, in `D`: `RAM=256 INITRD=race.cpio target/release/native kernel/arch/arm64/boot/Image race.dtb "" 7 100 40000 1000000`, both kernels with `race`: same count of instructions and same path (242,691,029 and 485,411,355). `sh ../machine/fuzz/all.sh 20000 11`: 80,000 random instructions in four kinds | equal, and 80,000 of 80,000 as QEMU has them |
+| 12 | Each process sees only its own memory, and debuggers work | `node processor.mjs`: `guest/spaces.c`, 40 processes for 24 rounds and 200 for 2, by plain and tagged pointers, through fork, copy on write, `mprotect`, `munmap`, `mremap`, 2 MB pages, rewritten code and shared memory; `../machine/attack/linux/init.c`, the attacker's test; `guest/reuse.sh`, programs whose memory was used for other files | all as they should be on both kernels, also with the kernel hidden from programs (`kpti=1`; on `virt` it is at a random address too, which Alpine's kernel isn't built for); on the first version of `fast.rs`, 6 of 7 checks for `alpine` fail. |
+| 13 | Programs find a date, the same in every run | `node date.mjs`: `guest/web.sh` has nginx log an error at once, serve a page over TLS to a client that checks its certificate, and has OpenSSL check Let's Encrypt's root certificate. On January 1, 2027, in 1970, and in May 2033. `ROOT=web node replay.mjs virt 6 4 seeds` | 3 of 3 dates as they should be on each kernel. In 1970 nginx dies of a segmentation fault and both certificates are "not yet valid"; in 2033 the test's own certificate has expired. 6 of 6 seeds the same in every byte |
+| 14 | Speed | `sh speed.sh 3`, nothing else running | the table in README |
+
+On 12, two more checks of the same thing, from other sides. `../machine/attack/run.sh` with `ALPINE=D/vmlinuz`, the attacker's: 31 parts, "nothing wrong". And `processor-check.diff`, a build for tests that compares every kept translation with a fresh walk of the page tables and every kept instruction with memory, in four native runs with seed 7 (on the state before 13 was added; the machine is the same): `virt` with `race`, `alpine` with `processor`, `virt` with its memory hidden and only 256 address space numbers, and `virt` with `reuse`. It looked at 890 million translations and 3.8 billion instructions and found none out of date. With five faults planted in an earlier build, one at a time, it noticed all five.
+
+On 7: a changed clock reading often changes nothing that lasts, because the kernel rounds it away or a later reading replaces it. A machine that is asked only 28 times for a random number can't notice a plant in the 29th.
+
+On 5: `memory` in the output is all of the module's memory, the guest's and the processor's own. So it's another number with another build of the module. `ram` is the guest's memory alone, and depends on the kernel's build: two builds of `virt` in two folders differ in a build ID.
+
+On 12: this check exists because a fault got past 1 to 11. From this folder's first version until December 24, 2026, a process that tagged its pointers could read another process's memory: 199 of 200 reads in the attacker's test on `alpine`. Replay can't notice such a fault, since both runs have it.
+
+On 13: the machine itself knows no date. Linux starts in 1970, and `guest/init`, the first program, sets the clock. The attacker found what happens without that.
+
+`sh checks.sh FOLDER` runs 3 to 10, 12 and 13 and puts what they print into FOLDER; `results/` is one such folder.
+
+What this doesn't show: more than one processor, a network card, a power cut, browsers, Cloudflare, long runs (the longest here is 2.7 billion instructions), or that every program works.

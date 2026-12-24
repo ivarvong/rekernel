@@ -1,0 +1,5 @@
+.cache/
+.machine/
+guest/build/
+!wasm/recorder.wasm
+!wasm/sampler.wasm

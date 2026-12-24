@@ -1,0 +1,26 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# What runs inside the machine. The disk holds the compiler and the source, and at its end 4 MB for the result.
+b=/bin/busybox
+$b mkdir -p /proc /sys /dev /tmp /rust /etc
+$b mount -t proc proc /proc; $b mount -t sysfs sys /sys; $b mount -t devtmpfs dev /dev; $b mount -t tmpfs tmp /tmp
+$b --install -s /bin; export PATH=/bin TMPDIR=/tmp LD_LIBRARY_PATH=/rust/lib
+for m in virtio_mmio virtio_blk erofs; do insmod /modules/$m.ko; done
+mount -t erofs -o ro /dev/vda /rust || { echo "no disk"; poweroff -f; }
+uname -srm; rustc=/rust/bin/rustc
+say() { echo "[$(cut -d' ' -f1 /proc/uptime)] $*"; }
+say start; $rustc -Vv
+case "$(cat /proc/cmdline)" in
+*job=hello*)
+  echo '#[no_mangle] pub extern "C" fn answer(a: u32) -> u32 { a.wrapping_mul(6) + 7 }' > /tmp/hello.rs
+  mkdir /tmp/out; $rustc --crate-type cdylib --target wasm32-unknown-unknown -C opt-level=3 -C panic=abort -o /tmp/out/machine.wasm /tmp/hello.rs ;;
+*) cd /rust/machine; mkdir /tmp/out; sh /rust/build.sh $rustc /tmp/out ;;
+esac
+say "compiler ended with $?"
+free -m | sed -n 1,2p
+sha256sum /tmp/out/machine.wasm
+size=$(stat -c %s /tmp/out/machine.wasm); end=$(($(cat /sys/block/vda/size) / 8 - 1024))
+cd /; umount /rust
+printf 'result %s\n' $size | dd of=/dev/vda bs=4096 seek=$end conv=notrunc,sync 2>/dev/null
+dd if=/tmp/out/machine.wasm of=/dev/vda bs=4096 seek=$((end + 1)) conv=notrunc,sync 2>/dev/null
+sync; say done; poweroff -f

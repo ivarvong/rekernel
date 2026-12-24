@@ -1,0 +1,14 @@
+== fbt-one 50
+fbt:genunix:vn_openat:entry { arg0; copyinstr(arg0); arg1; arg2; arg3; arg4; arg5; arg6; arg7; caller; stackdepth; stack(10); }
+fbt:genunix:vn_openat:return { arg0; arg1; caller; stackdepth; stack(10); }
+== fbt-stp 50
+fbt:genunix:lookuppnat:entry { self->t = timestamp; @["entry"] = count(); }
+fbt:genunix:lookuppnat:return /self->t/ { @["ns", probefunc] = avg(timestamp - self->t); @q[probename] = quantize(timestamp - self->t); self->t = 0; }
+== fbt-lots 100
+fbt:genunix:vn_*:entry,fbt:genunix:lookup*:entry,fbt:unix:copyin*:entry { @[probefunc, probename] = count(); }
+fbt:genunix:vn_*:return,fbt:genunix:lookup*:return { @[probefunc, probename] = count(); }
+== error 50
+syscall::getpid:entry { *(uint64_t *)0x10; }
+syscall::openat:entry { copyinstr(0x7000000); }
+syscall::mmap:entry { *(uint64_t *)0xffff800012345678; }
+ERROR { arg1; arg2; arg3; arg4; arg5; }

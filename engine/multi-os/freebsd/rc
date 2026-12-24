@@ -1,0 +1,10 @@
+#!/bin/sh
+# In place of FreeBSD's start-up scripts, which wait for hardware and daemons that nobody needs here.
+export HOME=/root PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin TERM=vt100
+date -u 202701150000.00 >/dev/null 2>&1 # the machine has no clock with a date, so every start is at this one
+[ -e /dev/md0 ] && { sh /etc/newdisk.sh; sync; halt -lnpq; } # the first start, which makes the disk
+mount -u -o rw / 2>/dev/null || { fsck_ffs -y /dev/vtbd0; mount -u -o rw /; } # after a power cut
+ mount -t tmpfs tmpfs /tmp; ifconfig lo0 127.0.0.1 up; ldconfig /lib /usr/lib; cd /root
+C=$(kenv -q rekernel.run) || { stty -echo; echo READY; read -r C; } # from the kernel's environment, or a line from the console
+sh -c "$C"; echo "exit $?"
+sync; halt -lnpq

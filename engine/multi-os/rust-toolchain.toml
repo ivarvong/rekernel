@@ -1,0 +1,5 @@
+# The compiler that the hashes in CLAIMS.md are from.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["wasm32-unknown-unknown"]

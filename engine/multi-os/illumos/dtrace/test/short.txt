@@ -1,0 +1,16 @@
+== fbt-all-count 100
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }
+== pid-args 3000
+pid1:a.out:ft_add9:entry { arg0; arg1; arg2; arg3; arg4; arg5; arg7; arg8; ustack(6); }
+pid1:a.out:ft_add9:return { arg0; arg1; probefunc; ustack(6); }
+pid1:a.out:ft_tail:entry { arg0; }
+pid1:a.out:ft_tail:return { arg0; arg1; }
+== pid-insns 5000
+pid1:a.out:ft_insns:,pid1:a.out:ft_loop:,pid1:a.out:ft_segv: { @[probefunc] = count(); }
+== pid-usdt 1000
+mini1:a.out:ft_usdt:hit { arg0; arg1; arg2; arg3; probeprov; ustack(4); }
+mini1:a.out:ft_usdt:plain { arg0; arg1; }
+== fbt-one 50
+fbt:genunix:vn_openat:entry { arg0; copyinstr(arg0); arg1; arg2; arg3; arg4; arg5; arg6; arg7; caller; stackdepth; stack(10); }
+fbt:genunix:vn_openat:return { arg0; arg1; caller; stackdepth; stack(10); }

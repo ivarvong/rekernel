@@ -1,0 +1,1 @@
+44753 calls, 76143 samples, 21620 stacks; {"memory":"52449c900858a1f8","time":380943871,"instructions":380943871,"path":"5573774b1b807600","console":"6cc318ebd6ed905b","jumps":0,"disk":0} 5eb61843113a2942 power off 8.3 s

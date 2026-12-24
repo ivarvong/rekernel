@@ -1,0 +1,14 @@
+== vtime 20
+syscall::openat:entry,syscall::openat:return { probename; timestamp; vtimestamp; }
+syscall:::entry { self->v = vtimestamp; }
+syscall:::return /self->v/ { @[probefunc] = avg(vtimestamp - self->v); self->v = 0; }
+== cpus 300
+profile:::profile-97 { @["samples"] = count(); }
+profile:::tick-100 { @["ticks"] = count(); }
+fbt:::entry { @["entries"] = count(); }
+fbt:::return { @["returns"] = count(); }
+== syscall-count 200
+syscall:::entry { @[probefunc] = count(); }
+== fbt-one 50
+fbt:genunix:vn_openat:entry { copyinstr(arg0); caller; stack(10); }
+fbt:genunix:vn_openat:return { arg0; arg1; caller; stackdepth; }

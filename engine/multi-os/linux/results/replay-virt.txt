@@ -1,0 +1,3 @@
+40 of 40 seeds end the same in one go and in random pieces, with another compiler, in another process
+40 of 40 also in every byte of the module; 40 different end states; 40 different orders in Redis
+160 s, kernel virt

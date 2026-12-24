@@ -1,0 +1,31 @@
+SPDX-License-Identifier: CDDL-1.0
+libc of illumos, changed by the rekernel project, December 2026, to compile with a GCC for Linux.
+
+--- a/usr/src/lib/libc/port/print/doprnt.c
++++ b/usr/src/lib/libc/port/print/doprnt.c
+@@ -65,7 +65,8 @@
+ #include "xpg6.h"
+ 
+ static const char nullstr[] = "(null)";
+-static const wchar_t widenullstr[] = L"(null)";
++/* A GCC for aarch64 Linux gives wide literals an unsigned element type. */
++static const __typeof__(*L"") widenullstr[] = L"(null)";
+ 
+ #if defined(__i386) || defined(__amd64) || \
+     defined(__sparcv9) || defined(__aarch64__)
+@@ -299,11 +300,11 @@
+ 	static const char _blanks[] = "                    ";
+ 	static const char _zeroes[] = "00000000000000000000";
+ 
+-	static const CHAR_T uc_digs[] = L("0123456789ABCDEF");
+-	static const CHAR_T lc_digs[] = L("0123456789abcdef");
++	static const __typeof__(*L("")) uc_digs[] = L("0123456789ABCDEF");
++	static const __typeof__(*L("")) lc_digs[] = L("0123456789abcdef");
+ 
+-	static const CHAR_T digits[] = L("01234567890");
+-	static const CHAR_T skips[] = L("# +-.'0123456789h$");
++	static const __typeof__(*L("")) digits[] = L("01234567890");
++	static const __typeof__(*L("")) skips[] = L("# +-.'0123456789h$");
+ 
+ #ifdef	_WIDE
+ static int

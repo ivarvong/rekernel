@@ -1,0 +1,26 @@
+fsync number 30: sector 9576 + 8, sector 320 + 64
+
+READY
+left 
+vtbd0: hard error cmd=write 9576-9583
+g_vfs_done(): vtbd0 converting all errors to ENXIO
+g_vfs_done():vtbd0[WRITE(offset=4902912, length=4096)]error = 6 suppressing further ENXIO
+panic: UFS: root fs would be forcibly unmounted
+cpuid = 0
+time = 1799971200
+KDB: stack backtrace:
+#0 0xffff0000005541e4 at kdb_backtrace+0x78
+#1 0xffff0000004fc4b4 at vpanic+0x1a8
+#2 0xffff0000004fc308 at panic+0x44
+#3 0xffff000000863774 at ffs_fsfail_cleanup+0x174
+#4 0xffff000000837808 at ffs_update+0x318
+#5 0xffff00000086b34c at ffs_syncvnode+0x5ec
+#6 0xffff000000869cf0 at ffs_fsync+0x28
+#7 0xffff000000621f30 at kern_fsync+0xf0
+#8 0xffff000000902330 at do_el0_sync+0x6a8
+#9 0xffff0000008dd914 at handle_el0_sync+0x48
+Uptime: 1s
+Automatic reboot in 15 seconds - press a key on the console to abort
+
+last confirmed 1 without the fault 100
+after a reboot: left 1

@@ -1,0 +1,1547 @@
+{
+"h01-clockmix": [
+"a clock read in 1/20000 is 1 ns late if the host clock says so",
+[
+[
+"src/machine.ts",
+"m.#skew += m.#nsPerRead;",
+"m.#skew += m.#nsPerRead + (performance.now() * 1000 % 20000 < 1 ? 1 : 0);"
+]
+],
+[
+"edges",
+"sampling a world changes nothing in it"
+]
+],
+"h02-eio-random": [
+"Math.random in the latency of a failed disk request",
+[
+[
+"src/machine.ts",
+"e.status = -5;\n\t\tif",
+"{ e.status = -5; ns += Math.floor(Math.random() * 1000); }\n\t\tif"
+]
+],
+[
+"edges",
+"nothing in src/, or in what it takes from ../aot, names a clock, a timer or a source of entropy"
+]
+],
+"h03-slow-date": [
+"host clock in the latency of a slow disk request",
+[
+[
+"src/machine.ts",
+"ns += r.below(f.slowNs ?? 50_000_000);",
+"ns += r.below(f.slowNs ?? 50_000_000) + Date.now() % 7;"
+]
+],
+[
+"edges",
+"sampling a world changes nothing in it"
+]
+],
+"h04-torn-random": [
+"Math.random picks torn sectors of writes over 32 KiB at a power loss",
+[
+[
+"src/disk.ts",
+"if (!one) return r.below(2);",
+"if (!one) return w.data.length > 32768 ? +(Math.random() < 0.5) : r.below(2);"
+]
+],
+[
+"edges",
+"nothing in src/, or in what it takes from ../aot, names a clock, a timer or a source of entropy"
+]
+],
+"h05-late-5s": [
+"after 5 s of guest time an idle wait ends up to 1 ns late, by the host clock",
+[
+[
+"src/machine.ts",
+"this.#skew += Math.max(0, next - this.vtime);",
+"this.#skew += Math.max(0, next - this.vtime) + (this.vtime > 5e9 ? Date.now() & 1 : 0);"
+]
+],
+[
+"edges",
+"a guest that can't be captured now, or breaks, is no failure of the host"
+]
+],
+"h06-late-2h": [
+"the same after 2 hours of guest time",
+[
+[
+"src/machine.ts",
+"this.#skew += Math.max(0, next - this.vtime);",
+"this.#skew += Math.max(0, next - this.vtime) + (this.vtime > 7200e9 ? Date.now() & 1 : 0);"
+]
+],
+[
+"edges",
+"nothing in src/, or in what it takes from ../aot, names a clock, a timer or a source of entropy"
+]
+],
+"h07-corrupt-random": [
+"Math.random picks the bit of a corrupted frame",
+[
+[
+"src/world.ts",
+"^= 1 << (bit & 7);",
+"^= 1 << Math.floor(Math.random() * 8);"
+]
+],
+[
+"edges",
+"nothing in src/, or in what it takes from ../aot, names a clock, a timer or a source of entropy"
+]
+],
+"h08-dup-random": [
+"Math.random in when a duplicated frame arrives",
+[
+[
+"src/world.ts",
+"arrives + dupBy",
+"arrives + Math.floor(Math.random() * 1e6)"
+]
+],
+[
+"edges",
+"sampling a world changes nothing in it"
+]
+],
+"h09-crash-date": [
+"host clock in the seed of a machine that boots after a crash",
+[
+[
+"src/machine.ts",
+"faults: this.#faults, seed }, this.#time());",
+"faults: this.#faults, seed: seed + Date.now() }, this.#time());"
+]
+],
+[
+"edges",
+"sampling a world changes nothing in it"
+]
+],
+"h10-lookahead": [
+"a window after a slow one (over 3 ms of host time) is half as long",
+[
+[
+"src/world.ts",
+"await this.#window(this.opts.alone ? o.until : from + this.#lookahead);",
+"const t9 = performance.now(); await this.#window(from + (this.slow ? this.#lookahead / 2 : this.#lookahead)); this.slow = performance.now() - t9 > 3;"
+],
+[
+"src/world.ts",
+"\treverse = false;",
+"\treverse = false; slow = false;"
+]
+],
+[
+"edges",
+"sampling a world changes nothing in it"
+]
+],
+"h11-jit-decline": [
+"the JIT declines 1 module in 50 by Math.random",
+[
+[
+"src/jit.ts",
+"\t\tconst at = this.#at(slot), stub",
+"\t\tif (Math.random() < 0.02) return 1;\n\t\tconst at = this.#at(slot), stub"
+]
+],
+[
+"edges",
+"nothing in src/, or in what it takes from ../aot, names a clock, a timer or a source of entropy"
+]
+],
+"h12-exit-drain": [
+"entropy requests over 64 bytes get one host-random bit",
+[
+[
+"src/machine.ts",
+"m.prng(\"entropy\").fill(b);",
+"m.prng(\"entropy\").fill(b); if (len > 64) b[64]! ^= Math.random() < 0.5 ? 1 : 0;"
+]
+],
+[
+"edges",
+"nothing in src/, or in what it takes from ../aot, names a clock, a timer or a source of entropy"
+]
+],
+"o01-tie-from": [
+"frames of two machines at the same ns: order of the reports, not of the machines",
+[
+[
+"src/world.ts",
+"a.t - b.t || a.from - b.from",
+"a.t - b.t"
+],
+[
+"src/world.ts",
+"for (const k of this.#names) if (reports.has(k)) this.#note(k, reports.get(k)!);",
+"for (const [k, r] of reports) this.#note(k, r);"
+]
+],
+[
+"state",
+"the order in which machines finish, and ties, change nothing"
+]
+],
+"o02-note-race": [
+"frames are handed over in the order in which the machines finish",
+[
+[
+"src/world.ts",
+"const out = this.#out.sort((a, b) => a.t - b.t || a.from - b.from);",
+"const out = this.#out;"
+],
+[
+"src/world.ts",
+"for (const k of this.#names) if (reports.has(k)) this.#note(k, reports.get(k)!);",
+"for (const [k, r] of reports) this.#note(k, r);"
+]
+],
+[
+"state",
+"a power cut lands at its ns, inside a window, and finds what is unflushed"
+]
+],
+"o03-queue-tie": [
+"two events at the same ns: order by heap layout, not by scheduling",
+[
+[
+"src/util.ts",
+"a.t < b.t || (a.t === b.t && a.seq < b.seq)",
+"a.t < b.t"
+]
+],
+[
+"state",
+"the order in which machines finish, and ties, change nothing"
+]
+],
+"o04-parallel-only": [
+"only when a window runs its machines at the same time: frames are handed over in the order in which the machines finish",
+[
+[
+"src/world.ts",
+"const out = this.#out.sort((a, b) => a.t - b.t || a.from - b.from);",
+"const out = this.opts.parallel ? this.#out : this.#out.sort((a, b) => a.t - b.t || a.from - b.from);"
+],
+[
+"src/world.ts",
+"for (const k of this.#names) if (reports.has(k)) this.#note(k, reports.get(k)!);",
+"for (const k of this.opts.parallel ? reports.keys() : this.#names) if (reports.has(k)) this.#note(k, reports.get(k)!);"
+]
+],
+[
+"state",
+"the order in which machines finish, and ties, change nothing"
+]
+],
+"o05-links-shared": [
+"all links draw from one stream",
+[
+[
+"src/world.ts",
+"let r = this.#links.get(k);",
+"let r = this.#links.get(\"all\");"
+],
+[
+"src/world.ts",
+"if (!r) this.#links.set(k, (r = new Prng(this.opts.seed, `link/${k}`)));",
+"if (!r) this.#links.set(\"all\", (r = new Prng(this.opts.seed, `link/all`)));"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"s01-snap-rx": [
+"a snapshot forgets frames that arrived but were not read",
+[
+[
+"src/machine.ts",
+"rx: [...s.rx], done: [...s.done], input: [...s.input] };",
+"rx: [], done: [...s.done], input: [...s.input] };"
+]
+],
+[
+"edges",
+"input and frames that wait are all kept"
+]
+],
+"s02-restore-net": [
+"a restore loses frames in the event queue",
+[
+[
+"src/machine.ts",
+"m.queue = h.queue.clone();",
+"m.queue = h.queue.clone(); m.queue.h = m.queue.sorted().filter((e) => e.kind !== \"net\");"
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s03-restore-inflight": [
+"a restored world loses the frames in flight",
+[
+[
+"src/world.ts",
+"for (const f of s.inflight) w.#deliver(f);",
+""
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s04-restore-links": [
+"a restored world starts the link streams afresh",
+[
+[
+"src/world.ts",
+"if (o.seed === undefined) for (const [k, v] of Object.entries(s.streams)) w.#links.set(k, Prng.from(v));",
+""
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s05-restore-cuts": [
+"a restored world forgets the partition",
+[
+[
+"src/world.ts",
+"w.#cuts = new Set(s.cuts);",
+""
+]
+],
+[
+"state",
+"a branch keeps the snapshot's link settings and cuts"
+]
+],
+"s06-restore-prng": [
+"a restored machine starts its disk and preemption streams afresh",
+[
+[
+"src/machine.ts",
+"for (const [k, v] of Object.entries(h.prng)) m.#prng[k] = Prng.from(v);",
+"for (const [k, v] of Object.entries(h.prng)) if (k === \"entropy\") m.#prng[k] = Prng.from(v);"
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s07-clone-cache": [
+"a cloned disk forgets its unflushed writes: a power loss after a fork loses none of them",
+[
+[
+"src/disk.ts",
+"\t\td.cache = [...this.cache];\n",
+""
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s08-clone-seq": [
+"a cloned disk starts its write counter at 0",
+[
+[
+"src/disk.ts",
+"\t\td.seq = this.seq;\n",
+""
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s09-clone-view": [
+"a cloned disk shares its map: a fork writes into the snapshot",
+[
+[
+"src/disk.ts",
+"d.view = new Map(this.view);\n\t\td.durable = new Map(this.durable);\n\t\td.cache",
+"d.view = this.view;\n\t\td.durable = this.durable;\n\t\td.cache"
+]
+],
+[
+"edges",
+"a power cut that comes while the world is captured"
+]
+],
+"s10-restore-shares": [
+"a restore uses the snapshot's own disks and queue, not copies",
+[
+[
+"src/machine.ts",
+"m.queue = h.queue.clone();\n\t\tm.disks = h.disks.map((d) => d.clone());",
+"m.queue = h.queue;\n\t\tm.disks = h.disks;"
+]
+],
+[
+"edges",
+"a power cut that comes while the world is captured"
+]
+],
+"s11-restore-nozero": [
+"a restore leaves the kernel's data segments where the snapshot had zero pages",
+[
+[
+"src/machine.ts",
+"m.u8.fill(0, 0, opts.memory ? m.u8.length : Math.min(m.u8.length, Math.ceil(Number(m.ex._end.value) / PAGE) * PAGE));",
+""
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s12-restore-skew": [
+"a restore loses 1 us of virtual time",
+[
+[
+"src/machine.ts",
+"m.#skew = h.skew;",
+"m.#skew = h.skew - 1000;"
+]
+],
+[
+"state",
+"a restored world is the one that was captured"
+]
+],
+"s13-capture-free": [
+"a snapshot leaves out the last used page as if it were free",
+[
+[
+"src/machine.ts",
+"const pages = Uint32Array.from(idx)",
+"idx.pop(); const pages = Uint32Array.from(idx)"
+]
+]
+],
+"d01-dev-queue": [
+"the device digest skips the event queue",
+[
+[
+"src/machine.ts",
+"for (const e of s.queue.sorted()) hashEvent(h, e);",
+""
+]
+],
+[
+"state",
+"a snapshot's digest notices a change to any part of it"
+]
+],
+"d02-dev-prng": [
+"the device digest skips the random streams",
+[
+[
+"src/machine.ts",
+"canon([s.prng, s.done, s.time",
+"canon([s.done, s.time"
+]
+],
+[
+"state",
+"a snapshot's digest notices a change to any part of it"
+]
+],
+"d03-mem-half": [
+"the memory digest covers the lower half",
+[
+[
+"src/machine.ts",
+"this.#hash.hash(0, this.u8.length, 0n)",
+"this.#hash.hash(0, this.u8.length / 2, 0n)"
+]
+],
+[
+"state",
+"a running world's digest notices any byte, any event, any machine"
+]
+],
+"d04-trace-b": [
+"the trace leaves out the content hash of events",
+[
+[
+"src/machine.ts",
+"h.u32(kind).num(t).num(icount).u32(reads).num(a).num(b);",
+"h.u32(kind).num(t).num(icount).u32(reads).num(a);"
+]
+],
+[
+"state",
+"a running world's digest notices any byte, any event, any machine"
+]
+],
+"d05-disk": [
+"the disk digest skips the durable copy and the cache",
+[
+[
+"src/disk.ts",
+"for (const m of [this.view, this.durable]) {",
+"for (const m of [this.view]) {"
+],
+[
+"src/disk.ts",
+"\t\tfor (const w of this.cache) h.num(w.seq).num(w.off).bytes(w.data);\n",
+""
+],
+[
+"src/disk.ts",
+".num(this.cache.length);",
+";"
+]
+],
+[
+"state",
+"a snapshot's digest notices a change to any part of it"
+]
+],
+"d06-world": [
+"the world digest skips the machines after the first",
+[
+[
+"src/world.ts",
+"for (const n of this.#names) h.str(JSON.stringify(nodes[n]));",
+"h.str(JSON.stringify(nodes[this.#names[0]!]));"
+]
+],
+[
+"state",
+"a running world's digest notices any byte, any event, any machine"
+]
+],
+"f00-fixes-reverted": [
+"seven old faults at once",
+[
+[
+"src/machine.ts",
+"if (this.vtime >= this.#pauseAt) return Promise.resolve(\"time\");",
+""
+],
+[
+"src/machine.ts",
+"new RegExp(o.console.source, o.console.flags.replace(/[gy]/g, \"\"))",
+"o.console"
+],
+[
+"src/machine.ts",
+"if (this.#stopped && !this.#inCallback) throw new Error(\"the machine is running: schedule before run(), or from a callback\");",
+""
+],
+[
+"src/machine.ts",
+"kind === \"trap\" || kind === \"host\" ? 0 : new Hash64()",
+"new Hash64()"
+],
+[
+"src/machine.ts",
+"{ data: copyOf(frame) }",
+"{ data: frame }"
+],
+[
+"src/machine.ts",
+"if (!Number.isSafeInteger(t)) throw new RangeError(`virtual time ${t} is not an integer below 2^53`); return t;",
+"return t;"
+],
+[
+"src/machine.ts",
+"\tif (f[0]! * f[1]! === 0 || f[3]!",
+"\tif (false && f[0]! * f[1]! === 0 || false && f[3]!"
+],
+[
+"src/machine.ts",
+"?? undefined }, h.time);",
+"?? undefined });"
+],
+[
+"src/machine.ts",
+"canon([s.prng, s.done, s.time, s.faults, s.name, s.boot])",
+"canon([s.prng, s.done])"
+]
+],
+[
+"edges",
+"sampling a world changes nothing in it"
+]
+],
+"f10-stops-visible": [
+"a stop in an idle wait writes the sampling period",
+[
+[
+"src/machine.ts",
+"\t\tif (this.queue.top > now) return;\n",
+""
+],
+[
+"src/machine.ts",
+"\t\t\t// Only on the way out: written at a stop of the caller's, it would show in guest memory where that was.\n\t\t\tthis.#arm();\n",
+""
+]
+],
+[
+"edges",
+"a stop in an idle wait leaves nothing in guest memory"
+]
+],
+"w01-chunk": [
+"snapshot rows are read back without an order, and written with \"or ignore\"",
+[
+[
+"workerd/worker.ts",
+" order by i\"",
+"\""
+],
+[
+"workerd/worker.ts",
+"insert or replace",
+"insert or ignore"
+]
+]
+],
+"w02-now": [
+"the window of a member object waits for a timer, and lets time in at 1 in 200",
+[
+[
+"workerd/worker.ts",
+"window(until: number, frames: Inbound[]): Promise<Report> { return this.#m!.window(until, frames); }",
+"window(until: number, frames: Inbound[]): Promise<Report> { return this.#m!.window(until + (real.now() % 200 === 0 ? 1 : 0), frames); }"
+]
+]
+],
+"w03-exact": [
+"the member object drops the last frame of a window with over 8 frames for it",
+[
+[
+"workerd/worker.ts",
+"return this.#m!.window(until, frames);",
+"return this.#m!.window(until, frames.length > 8 ? frames.slice(0, -1) : frames);"
+]
+]
+],
+"x01-torn-is-drop": [
+"a torn power loss drops every unflushed write",
+[
+[
+"src/disk.ts",
+"mode === \"keep\" ? 0 : mode === \"drop\" ? 1 : r.below(3)",
+"mode === \"keep\" ? 0 : 1"
+]
+],
+[
+"state",
+"what survives a power cut is the seed's choice"
+]
+],
+"x02-torn-is-random": [
+"a torn power loss is decided by Math.random",
+[
+[
+"src/disk.ts",
+"mode === \"keep\" ? 0 : mode === \"drop\" ? 1 : r.below(3)",
+"Math.floor(Math.random() * 3)"
+]
+],
+[
+"edges",
+"a power cut that comes while the world is captured"
+]
+],
+"n01-cut-keeps-late-frames": [
+"a rebooted machine's frames sent after the cut still go out",
+[
+[
+"src/member.ts",
+"this.#out = this.#out.filter((f) => f.t <= at);",
+""
+]
+]
+],
+"n02-cut-forgets-later-cuts": [
+"a second crashAt() is forgotten by the reboot",
+[
+[
+"src/machine.ts",
+"(kind === \"power\" ? t > at : t >= at)",
+"kind !== \"power\" && t >= at"
+]
+],
+[
+"edges",
+"several cuts of one machine, and a cut of one that sleeps"
+]
+],
+"n03-cut-mode-lost": [
+"an exact cut is always torn, whatever mode was asked for",
+[
+[
+"src/machine.ts",
+"this.off = { at: e.t, mode: e.mode as PowerMode };",
+"this.off = { at: e.t, mode: \"torn\" };"
+]
+],
+[
+"edges",
+"a power cut that comes while the world is captured"
+]
+],
+"n04-reboot-same-luck": [
+"the machine that boots again has the seed of the first boot",
+[
+[
+"src/machine.ts",
+"faults: this.#faults, seed }, this.#time());",
+"faults: this.#faults, seed: this.seed }, this.#time());"
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"n05-reboot-late": [
+"the machine boots again at the end of the kernel's work, not at the cut",
+[
+[
+"src/machine.ts",
+"m.startAt(at);",
+"m.startAt(Math.max(at, this.vtime));"
+]
+],
+[
+"edges",
+"a machine boots again at the cut's own ns, whatever the kernel was doing"
+]
+],
+"n06-reboot-one-disk": [
+"only the first disk loses its unflushed writes; the others keep all",
+[
+[
+"src/machine.ts",
+"d.powerLoss(`${seed}/wd${j}`, mode)",
+"d.powerLoss(`${seed}/wd${j}`, j ? \"keep\" : mode)"
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"n07-crash-not-in-trace": [
+"a power cut is not in the world's trace",
+[
+[
+"src/world.ts",
+" this.#trace.str(`crash ${k} ${c.mode}`).num(c.at).num(c.unflushed);",
+""
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"n08-crash-keeps-inbound": [
+"crash() loses the frames on their way to a machine",
+[
+[
+"src/world.ts",
+"this.#in.set(name, this.#takeIn(name).filter((f) => f.at >= at));",
+"this.#takeIn(name);"
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"n09-crashat-next": [
+"crashAt() does not wake an idle world: the cut comes when something else happens",
+[
+[
+"src/world.ts",
+"\t\t\ts.next = Math.min(s.next, at);\n",
+""
+]
+],
+[
+"edges",
+"several cuts of one machine, and a cut of one that sleeps"
+]
+],
+"n10-fork-no-time": [
+"a branch's seed leaves out when it was taken",
+[
+[
+"src/util.ts",
+"encodeURIComponent)}@${t}`",
+"encodeURIComponent)}`"
+]
+],
+[
+"edges",
+"branches: other links' luck, other times, other names"
+]
+],
+"n11-fork-links-old-seed": [
+"the machines of a branch draw afresh, the links go on with the original's streams",
+[
+[
+"src/world.ts",
+"if (o.seed === undefined) for (const [k, v] of Object.entries(s.streams))",
+"for (const [k, v] of Object.entries(s.streams))"
+]
+],
+[
+"edges",
+"branches: other links' luck, other times, other names"
+]
+],
+"n12-restore-override-ignored": [
+"the link settings given to a restore are ignored",
+[
+[
+"src/world.ts",
+"link: o.link ?? s.link, links: o.links ?? s.links,",
+"link: s.link, links: s.links,"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"n13-snapshot-perlink-lost": [
+"a snapshot holds `link` but not the settings of single links",
+[
+[
+"src/world.ts",
+"link: this.#link, links: this.#linkOf, streams",
+"link: this.#link, links: {}, streams"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"n14-destage-newest": [
+"a full write cache becomes durable whole, not only what is over the limit",
+[
+[
+"src/disk.ts",
+"\t\t\tthis.#destage(i);\n\t\t}\n\t}\n\t/** A flush",
+"\t\t\tthis.#destage(this.cache.length);\n\t\t}\n\t}\n\t/** A flush"
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"n15-destage-lost": [
+"destaged writes are dropped from the cache but never become durable",
+[
+[
+"src/disk.ts",
+"\t\t\tthis.#destage(i);\n\t\t}\n\t}\n\t/** A flush",
+"\t\t\tthis.cache.splice(0, i); this.#cached = -1;\n\t\t}\n\t}\n\t/** A flush"
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"n16-flush-all": [
+"a flush covers writes that completed after it was issued",
+[
+[
+"src/disk.ts",
+"while (i < this.cache.length && this.cache[i]!.seq < upto) i++;",
+"while (i < this.cache.length) i++;"
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"n17-hostfailure-boot-trap": [
+"a RangeError of the engine (memory, stack) counts as the guest's trap",
+[
+[
+"src/machine.ts",
+"RuntimeError || e instanceof GuestFault) return",
+"RuntimeError || e instanceof GuestFault || e instanceof RangeError) return"
+]
+],
+[
+"state",
+"runs out of memory"
+]
+],
+"n18-failure-once": [
+"a machine whose host failed rejects run() once and then answers \"exit\"",
+[
+[
+"src/machine.ts",
+"if (this.#failure) return Promise.reject(this.#failure);\n",
+""
+]
+],
+[
+"edges",
+"a world whose host failed stays failed, whatever is asked of it"
+]
+],
+"n19-wire-inflight": [
+"the wire digest leaves out when frames in flight arrive",
+[
+[
+"src/world.ts",
+"h.str(f.to).num(f.at).bytes(f.bytes);",
+"h.str(f.to).bytes(f.bytes);"
+]
+],
+[
+"state",
+"any part of it"
+]
+],
+"n20-wire-links": [
+"the wire digest leaves out the settings of single links",
+[
+[
+"src/world.ts",
+"canon([w.names, w.link, w.links, w.streams, w.cuts])",
+"canon([w.names, w.link, w.streams, w.cuts])"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"n21-contentid-first-mb": [
+"the identity of an image covers its first MiB and its length",
+[
+[
+"src/util.ts",
+"for (let o = 0; o < u8.length; o += to.length) {",
+"for (let o = 0; o < Math.min(u8.length, 1); o += to.length) {"
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"n22-contentid-tail": [
+"the identity of an image leaves out a last part shorter than 1 MiB",
+[
+[
+"src/util.ts",
+"\t\tto.set(part);\n",
+"\t\tif (part.length < to.length && o) break;\n\t\tto.set(part);\n"
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"n23-chunk-last": [
+"another object's snapshot is read without its last piece when that is under 1 KiB",
+[
+[
+"workerd/worker.ts",
+"parts.push(b);",
+"{ if (b.length < 1024) break; parts.push(b); }"
+]
+]
+],
+"n24-chunk-stale": [
+"an object keeps only its newest snapshot",
+[
+[
+"workerd/worker.ts",
+"\t\tfor (let i = 0; i * CHUNK < b.length; i++) sql.exec(",
+"\t\tsql.exec(\"delete from snap\");\n\t\tfor (let i = 0; i * CHUNK < b.length; i++) sql.exec("
+]
+]
+],
+"n25-chunk-anydigest": [
+"readSnapshot answers with whatever snapshot the object has, not the one asked for",
+[
+[
+"workerd/worker.ts",
+"\"select bytes from snap where digest = ? and i = ?\", digest, i",
+"\"select bytes from snap where i = ?\", i"
+]
+]
+],
+"n26-early-wait": [
+"snapshot() right after power-on waits for 1 ms of guest time instead of one instruction",
+[
+[
+"src/machine.ts",
+"await this.run({ insns: 1, until: this.vtime + PARK_NS });",
+"await this.run({ until: this.vtime + 1e6 });"
+]
+]
+],
+"n27-underway-kept": [
+"writes under way at a cut are kept whole",
+[
+[
+"src/machine.ts",
+"\t\t\tm.disks = this.disks.map(",
+"\t\t\tfor (const e of this.queue.sorted()) if (e.kind === \"blk\" && e.op === 1 && !e.status) this.disks[e.dev as number]!.write(e.off as number, e.data as Uint8Array);\n\t\t\tm.disks = this.disks.map("
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"e01-rx-overflow": [
+"frames over 64 waiting are dropped silently",
+[
+[
+"src/machine.ts",
+"if (this.#rx.length < 4096)",
+"if (this.#rx.length < 64)"
+]
+],
+[
+"edges",
+"input and frames that wait are all kept"
+]
+],
+"e02-input-split": [
+"console input read in part loses the byte at the split",
+[
+[
+"src/machine.ts",
+"else m.#input[0] = c.subarray(k);",
+"else m.#input[0] = c.subarray(k + 1);"
+]
+]
+],
+"e03-disk-zero-tail": [
+"a read past the end of the image, in a block half in it, returns old bytes instead of zeros",
+[
+[
+"src/disk.ts",
+"if (src.length < n) dst.fill(0, done + src.length, done + n);",
+""
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"e04-write-partial": [
+"a write of part of a block fills the rest from the image, not from what was written before",
+[
+[
+"src/disk.ts",
+"if (n < BS) Disk.#read(map, base, b * BS, blk);",
+"if (n < BS) Disk.#read(new Map(), base, b * BS, blk);"
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"e05-mac-broadcast": [
+"multicast frames also go back to their sender",
+[
+[
+"src/world.ts",
+"if (i !== f.from && (to === -1 || to === i))",
+"if ((i !== f.from || to === -1) && (to === -1 || to === i))"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"e06-eio-writes": [
+"a failed write reaches the disk anyway",
+[
+[
+"src/machine.ts",
+"} else this.#ev(EV.blkDone, p, -status);",
+"} else { if (op === 1) d.write(e.off as number, e.data as Uint8Array); this.#ev(EV.blkDone, p, -status); }"
+]
+],
+[
+"edges",
+"a disk that fails says so, and keeps what it had"
+]
+],
+"e07-eio-flush-ok": [
+"a flush that should fail reports success and does nothing",
+[
+[
+"src/machine.ts",
+"if (f.eioPpm && r.chance(f.eioPpm)) e.status = -5;",
+"if (f.eioPpm && r.chance(f.eioPpm)) { if (op === 2) e.upto = 0; else e.status = -5; }"
+]
+],
+[
+"edges",
+"a disk that fails says so, and keeps what it had"
+]
+],
+"e08-epoch-round": [
+"the wall clock is rounded to 1024 ns by a conversion through a double",
+[
+[
+"src/machine.ts",
+"BigInt(m.#epochNs) + BigInt(t)",
+"BigInt(m.#epochNs + t)"
+]
+]
+],
+"e09-tel-ring-wrap": [
+"telemetry that wraps round the ring repeats its start",
+[
+[
+"src/machine.ts",
+"out.set(this.u8.subarray(ring, ring + n - first), first);",
+"out.set(this.u8.subarray(ring + off, ring + off + n - first), first);"
+]
+],
+[
+"edges",
+"telemetry has every record, in order"
+]
+],
+"e10-prng-from-shared": [
+"two forks of one snapshot share the array of a random stream",
+[
+[
+"src/util.ts",
+"p.s = [...s];",
+"p.s = s;"
+]
+],
+[
+"state",
+"forks don't touch"
+]
+],
+"e11-queue-clone-shallow": [
+"a cloned queue shares its events",
+[
+[
+"src/util.ts",
+"this.h.map((e) => ({ ...e }))",
+"[...this.h]"
+]
+]
+],
+"e12-capture-free-off": [
+"a snapshot reads the free map one page off",
+[
+[
+"src/machine.ts",
+"free[p >> 3]! & (1 << (p & 7))",
+"free[(p + 1) >> 3]! & (1 << ((p + 1) & 7))"
+]
+],
+[
+"edges",
+"a snapshot holds every page that a program can see"
+]
+],
+"e13-oneway-both": [
+"a one-way partition cuts both ways",
+[
+[
+"src/world.ts",
+"if (!oneWay) this.#cuts.add",
+"this.#cuts.add"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"e14-inflight-to-dead": [
+"partition also takes the frames in flight",
+[
+[
+"src/world.ts",
+"\t\tthis.#trace.str(`cut ${[...this.#cuts].sort().join()}`);",
+"\t\tfor (const [k, l] of this.#in) if (a.includes(k) || b.includes(k)) l.length = 0;\n\t\tthis.#trace.str(`cut ${[...this.#cuts].sort().join()}`);"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"e15-dup-late": [
+"a duplicate can arrive before the frame it copies, up to 1 us",
+[
+[
+"src/world.ts",
+"arrives + dupBy",
+"arrives - 1000 + dupBy"
+]
+],
+[
+"edges",
+"the links do"
+]
+],
+"e16-jump-interp": [
+"the jitter of a disk request is drawn only if it has any",
+[
+[
+"src/machine.ts",
+"+ r.below(f.jitterNs ?? 20_000);",
+"+ (f.jitterNs === 0 ? 0 : r.below(f.jitterNs ?? 20_000));"
+]
+],
+[
+"edges",
+"a guest that can't be captured now, or breaks, is no failure of the host"
+]
+],
+"e17-slow-date-1in5000": [
+"one disk request in 5000 is late by host time",
+[
+[
+"src/machine.ts",
+"if (f.slowPpm && r.chance(f.slowPpm))",
+"if (Math.random() < 0.0002) ns += 1000;\n\t\tif (f.slowPpm && r.chance(f.slowPpm))"
+]
+],
+[
+"edges",
+"nothing in src/, or in what it takes from ../aot, names a clock, a timer or a source of entropy"
+]
+],
+"e18-lookahead-links": [
+"the shortest latency leaves out the settings of single links",
+[
+[
+"src/world.ts",
+"Math.min(...[this.#link, ...Object.values(this.#linkOf)]",
+"Math.min(...[this.#link]"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"r01-no-mark": [
+"a window ends at the next import call again, not at its instruction",
+[
+[
+"src/member.ts",
+"m.run({ until, exact: !alone, named: alone })",
+"m.run({ until, named: alone })"
+]
+],
+[
+"edges",
+"sampling a world changes nothing in it"
+]
+],
+"r02-fire-stale": [
+"events that a clock jump makes due wait for the next call again",
+[
+[
+"src/machine.ts",
+"for (; this.queue.top <= now && !this.exit; now = this.vtime)",
+"while (this.queue.top <= now && !this.exit)"
+]
+],
+[
+"edges",
+"clock jumps that overlap deliver what they make due"
+]
+],
+"r03-reboot-callers-faults": [
+"a machine boots again without the faults that came with its snapshot",
+[
+[
+"src/machine.ts",
+"faults: this.#faults, seed }, this.#time());",
+"faults: undefined, seed }, this.#time());"
+]
+],
+[
+"edges",
+"the same machine"
+]
+],
+"r04-reboot-image-time": [
+"a machine boots again with the clock settings of the image",
+[
+[
+"src/machine.ts",
+"faults: this.#faults, seed }, this.#time());",
+"faults: this.#faults, seed });"
+]
+],
+[
+"edges",
+"what comes back after a power cut is the same machine"
+]
+],
+"r05-reboot-image-memory": [
+"a machine boots again with the memory of the image",
+[
+[
+"src/machine.ts",
+"await m.#powerOn(this.u8.length / 65536);",
+"await m.#powerOn(((this.image.memoryMiB ?? 128) * 1048576) / 65536);"
+]
+],
+[
+"edges",
+"what comes back after a power cut is the same machine"
+]
+],
+"r06-snapshot-cut-dies": [
+"a power cut during a capture leaves the machine off again",
+[
+[
+"src/member.ts",
+"const got = await this.#alive((m) => m.snapshot().catch(",
+"const got = await ((f: (m: Machine) => Promise<any>) => f(this.machine))((m) => m.snapshot().catch("
+]
+],
+[
+"edges",
+"a power cut that comes while the world is captured"
+]
+],
+"r07-world-forgets-failure": [
+"a world whose host failed takes calls again",
+[
+[
+"src/world.ts",
+"if (this.#failed) throw this.#failed.e;",
+""
+]
+],
+[
+"edges",
+"a world whose host failed stays failed, whatever is asked of it"
+]
+],
+"r08-alloc-raw": [
+"no memory for a machine is a plain RangeError again",
+[
+[
+"src/machine.ts",
+"throw e instanceof RangeError ? new HostFailure(e) : e;",
+"throw e;"
+]
+],
+[
+"edges",
+"a world whose host failed stays failed, whatever is asked of it"
+]
+],
+"r09-crash-sent-hidden": [
+"frames sent just before crash() are in no digest until the next window",
+[
+[
+"src/world.ts",
+"\t\t\tthis.#exchange(); // what it had sent until then\n",
+""
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"r10-any-kernel": [
+"a snapshot goes on under another kernel with the same banner",
+[
+[
+"src/machine.ts",
+"throw new Error(`the snapshot was taken with another",
+"if (k !== \"kernel\") throw new Error(`the snapshot was taken with another"
+]
+],
+[
+"edges",
+"a snapshot goes on only with the kernel, files and disks it was taken with"
+]
+],
+"r11-outside-lost": [
+"a cut inside a window loses the frames and input still to come",
+[
+[
+"src/machine.ts",
+"new Set([\"net\", \"con\", \"jump\", \"power\"])",
+"new Set([\"power\"])"
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"r12-blk-survives": [
+"the old machine's preemptions go on beside the new one's",
+[
+[
+"src/machine.ts",
+"new Set([\"net\", \"con\", \"jump\", \"power\"])",
+"new Set([\"net\", \"con\", \"jump\", \"power\", \"preempt\"])"
+]
+],
+[
+"edges",
+"what comes back after a power cut is the same machine"
+]
+],
+"r13-refused-loses-report": [
+"the frames and output of a machine that can't be captured now are lost",
+[
+[
+"src/world.ts",
+"\t\t\tthis.#note(k, r);\n\t\t}\n\t\t// Where the last of them stands",
+"\t\t\tif (r.snapshot) this.#note(k, r);\n\t\t}\n\t\t// Where the last of them stands"
+]
+],
+[
+"edges",
+"can't be captured"
+]
+],
+"r14-now-world": [
+"now() leaves out that a machine can stand ahead of the world",
+[
+[
+"src/world.ts",
+"return Math.max(this.t, this.state.get(name)!.vtime);",
+"return this.t;"
+]
+],
+[
+"edges",
+"now() is the earliest time of a cut"
+]
+],
+"r15-fork-ambiguous": [
+"a branch called \"a@5/b\" is branch b of branch a",
+[
+[
+"src/util.ts",
+"String(branch).replace(/[%/@]/g, encodeURIComponent)",
+"branch"
+]
+],
+[
+"edges",
+"branches: other links' luck, other times, other names"
+]
+],
+"r16-cache-sum": [
+"the write cache's size is never counted down: it shrinks to nothing",
+[
+[
+"src/disk.ts",
+"if (this.#cached >= 0) this.#cached -= w.data.length;",
+""
+]
+],
+[
+"edges",
+"a disk keeps every byte where it was written"
+]
+],
+"r17-guest-fault-host": [
+"nonsense lengths from the guest count as the host's failure",
+[
+[
+"src/machine.ts",
+" || e instanceof GuestFault) return",
+") return"
+]
+],
+[
+"edges",
+"a guest that can't be captured now, or breaks, is no failure of the host"
+]
+],
+"r18-mark-in-queue": [
+"the end of a window is an event of the machine, so sampling and digests see it",
+[
+[
+"src/machine.ts",
+"\t\tthis.#mark = o.exact ? this.#pauseAt : Infinity;\n",
+"\t\tthis.#mark = Infinity; if (o.exact && this.#pauseAt !== Infinity) this.queue.push(this.#pauseAt, \"irq\", { bits: 0 });\n"
+]
+],
+[
+"edges",
+"the links do what they are set to"
+]
+],
+"r19-late-arrival-after-cut": [
+"crash() hands frames that had come before the cut to the machine after it",
+[
+[
+"src/world.ts",
+".filter((f) => f.at >= at));",
+");"
+]
+],
+[
+"edges",
+"a power cut takes what was inside the machine, and nothing else"
+]
+],
+"r20-mark-stays": [
+"after an exact stop the CPU goes on stopping at the old interval",
+[
+[
+"src/machine.ts",
+"if (o.exact || this.#marked) this.#arm();",
+"if (o.exact) this.#arm();"
+]
+]
+]
+}
