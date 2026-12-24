@@ -91,7 +91,7 @@ export class LocalMember implements Member {
 		// What it sent after that instant, it didn't: the kernel's own work isn't cut short.
 		this.#out = this.#out.filter((f) => f.t <= at);
 		this.#crashes.push({
-			at, mode, unflushed: old.disks.reduce((n, d) => n + d.cache.length, 0), bytes: old.disks.reduce((n, d) => n + d.cache.reduce((k, w) => k + w.data.length, 0), 0),
+			at, mode, unflushed: old.disks.reduce((n, d) => n + d.cache.length, 0), bytes: old.disks.reduce((n, d) => n + d.unflushed, 0),
 			underWay: old.queue.h.filter((e) => e.kind === "blk" && e.op === 1).length,
 		});
 		old.dispose();

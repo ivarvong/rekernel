@@ -190,6 +190,8 @@ const typed = (m: MachineSpec, where: string): void => {
 		if (!Number.isInteger(n) || n! < 1 || n! > 16384) throw new RangeError(`${where}.compiled[${JSON.stringify(k)}].memory is a whole number of MiB from 1 to 16384, not ${said(n)}`);
 	}
 	if (m.disk !== undefined && typeof m.disk !== "boolean" && !((m.disk as unknown) instanceof Uint8Array) && !(typeof (m.disk as Paged)?.read === "function" && typeof (m.disk as Paged).id === "string" && Number.isSafeInteger(m.disk.length))) throw new TypeError(`${where}.disk is true or the bytes of an ext4 image, in memory or as { length, id, read }, not ${said(m.disk)}`);
+	const t = (m.disk as Paged | undefined)?.scratch as unknown as Record<string, unknown> | undefined;
+	if (t !== undefined && !["put", "get", "drop"].every((k) => typeof t?.[k] === "function")) throw new TypeError(`${where}.disk.scratch is { put, get, drop }, not ${said(t)}`);
 	if (m.jit !== undefined && typeof m.jit !== "boolean") throw new TypeError(`${where}.jit is true or false, not ${said(m.jit)}`);
 };
 const isCompiled = (x: unknown): x is Uint8Array | WebAssembly.Module => x instanceof Uint8Array || x instanceof WebAssembly.Module;

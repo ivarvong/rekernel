@@ -2,7 +2,7 @@
 // Disks and snapshots that are read as they are needed, memory that is used again, and compiled code: none of it may change a run.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Disk } from "../../machine/src/disk.ts";
+import { Disk, type Scratch } from "../../machine/src/disk.ts";
 import { Prng, contentId } from "../../machine/src/util.ts";
 import { type BranchOptions, Mismatch, type Paged, type World, loadKernel, loadSnapshot } from "../src/node.ts";
 import { boot, state } from "./help.ts";
@@ -73,19 +73,51 @@ test("a reader that fails ends the run with its error", async () => {
 	const late = await loadSnapshot({ head, memory: [{ ...memory[0]!, read: (o, into) => { if (bad && reads++ > 3) throw new Error("the store is gone"); memory[0]!.read(o, into); } }] }, spec).then((x) => x.branch(), (e: unknown) => e);
 	assert.ok(late instanceof Error && /the store is gone|isn't the one/.test(`${late.message} ${(late.cause as Error | undefined)?.message}`), String(late));
 });
-test("2,000 reads and writes of all sizes and places: a Paged base and one in memory give the same", () => {
+/** A Scratch that knows what it holds, and gives a number that was dropped to the next block. */
+function scratch(): Scratch & { has: Map<number, Uint8Array>; puts: number } {
+	const has = new Map<number, Uint8Array>(), free: number[] = [];
+	let next = 0;
+	const at = (k: number): Uint8Array => { const b = has.get(k); assert.ok(b, `${k} isn't there`); return b; };
+	return { has, puts: 0, put(b) { assert.equal(b.length, 4096); const k = free.pop() ?? next++; has.set(k, b.slice()); this.puts++; return k; }, get(k, into) { assert.equal(into.length, 4096); into.set(at(k)); }, drop(k) { at(k).fill(0xee); has.delete(k); free.push(k); } };
+}
+test("reads, writes, flushes, copies and power cuts of all sizes and places: a base in memory, a Paged one, and one with a scratch give the same", () => {
+	let dropped = 0;
 	for (const length of [0, 1, 4095, 4096, 100_000, 262_144 + 77]) {
-		const r = new Prng(`paged ${length}`, "test"), n = (most: number): number => Math.abs(r.u32()) % most, base = Uint8Array.from({ length }, () => n(256)), size = 512 * 1024;
-		const a = new Disk({ base, size, id: "x" }), b = new Disk({ base: counted(base, "x"), size, id: "x" });
-		for (let i = 0; i < 350; i++) {
-			const o = n(size / 512) * 512, l = Math.min(size - o, (1 + n(i % 7 ? 16 : 300)) * 512);
-			if (n(3) === 0) { const d = Uint8Array.from({ length: l }, () => n(256)); a.write(o, d); b.write(o, d); continue; }
-			const x = new Uint8Array(l).fill(1), y = new Uint8Array(l).fill(2);
-			a.read(o, x); b.read(o, y);
-			assert.ok(Buffer.compare(x, y) === 0, `${l} bytes at ${o}, base of ${length}`);
+		const r = new Prng(`paged ${length}`, "test"), n = (most: number): number => r.u32() % most, base = Uint8Array.from({ length }, () => n(256)), size = 512 * 1024, store = scratch(), cacheBytes = length % 2 ? 90_000 : undefined;
+		let disks = [base, counted(base, "x"), { ...counted(base, "x"), scratch: store }].map((b) => new Disk({ base: b, size, id: "x", ...(cacheBytes ? { cacheBytes } : {}) }));
+		const old: Disk[][] = [];
+		const same = (d: Disk[], say: string): void => { const [a, ...others] = d.map((x) => { const all = new Uint8Array(size); x.read(0, all); return `${x.digest()} ${x.unflushed} ${contentId(all, hash)}`; }); for (const b of others) assert.equal(b, a, `${say}, base of ${length}`); };
+		for (let i = 0; i < 400; i++) {
+			const unit = n(3) ? 4096 : 512, o = n(size / unit) * unit, l = Math.min(size - o, (1 + n(i % 7 ? 3 : 40)) * unit), what = n(20);
+			if (what < 9) { const d = Uint8Array.from({ length: l }, () => n(256)); for (const x of disks) x.write(o, d.slice()); }
+			else if (what < 17) { const [a, ...others] = disks.map((x) => { const b = new Uint8Array(l).fill(i); x.read(o, b); return b; }); for (const b of others) assert.ok(Buffer.compare(a!, b) === 0, `${l} bytes at ${o}, base of ${length}`); }
+			else if (what === 17) { const back = n(3); for (const x of disks) x.flush(Math.max(0, x.seq - back)); }
+			else if (what === 18) { old.push(disks.map((x) => x.clone())); if (n(2)) disks = old[n(old.length)]!.map((x) => x.clone()); }
+			else if (n(4) === 0) disks = disks.map((x) => x.powerLoss(i, (["torn", "drop", "keep"] as const)[i % 3]));
+			if (i % 40 === 0) same(disks, `step ${i}`);
 		}
-		assert.equal(a.digest(), b.digest());
+		for (const [i, d] of [...old, disks].entries()) same(d, `copy ${i}`);
+		dropped += store.puts - store.has.size;
+		// Without copies, a block that is written again and again takes one place.
+		const s = scratch(), d = new Disk({ base: { ...counted(base, "x"), scratch: s }, size, id: "x" });
+		for (let i = 0; i < 200; i++) { d.write((i % 4) * 4096, new Uint8Array(4096).fill(i)); if (i % 10 === 9) d.flush(); }
+		assert.equal(s.has.size, 4);
 	}
+	assert.ok(dropped > 100, `${dropped} blocks were given back`);
+});
+test("a machine whose disk has a scratch does the same, keeps no block in memory, and its snapshots hold what was written", async () => {
+	const heavy = "dd if=/dev/urandom of=/data/big bs=65536 count=96 2>/dev/null; sync; rm /data/a; echo z > /data/z; md5sum /data/big";
+	const run = async (disk: Uint8Array | Paged): Promise<[World, string]> => { const spec = { machines: { m: { disk } } }, w = await boot({ ...spec, seed: 3 }); await w.exec("m", heavy); await w.powerCut("m"); await w.exec("m", work.replace("/data/a", "/data/z")); return [w, await state(w)]; };
+	const store = scratch(), [one, want] = await run(image), [two, got] = await run({ ...counted(image, id), scratch: store });
+	assert.equal(got, want);
+	assert.ok(store.puts > 1500, `${store.puts} blocks`);
+	// Copies in this process share the scratch, and a snapshot as bytes doesn't need it.
+	const s = await two.snapshot(), plain = (await one.snapshot()).encode(), after = async (w: Promise<World>): Promise<string> => { const x = await w; await x.exec("m", `${heavy}; ${heavy}`); return await state(x); };
+	assert.deepEqual(s.encode(), plain);
+	const first = await after(s.branch({ seed: 5 }));
+	assert.equal(await after(s.branch({ seed: 5 })), first);
+	assert.equal(await after((await loadSnapshot(s.encode(), { machines: { m: { disk: image } } })).branch({ seed: 5 })), first);
+	await assert.rejects(boot({ machines: { m: { disk: { ...counted(image, id), scratch: {} } as never } } }), /scratch/);
 });
 /** Leaves as much of itself in the memory as it can, in files that are gone and in programs that are over. */
 const dirty = "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do cat /.rekernel/busybox; done > /tmp/x; rm /tmp/x; for i in 1 2 3 4 5 6 7 8; do (echo $i) & done; wait";

@@ -30,7 +30,7 @@ All machines run Linux so far, and what this page says of `run`, `exec`, the she
 | `root` | a whole arm64 root file system as an uncompressed tar archive, from `docker export`. Without it: busybox and your files |
 | `run` | a shell command to start at boot, and again after a power cut. What it prints becomes `output` events |
 | `env` | environment variables, for `run` and `exec` |
-| `disk` | `true`: an empty ext4 file system of 1 GiB at `/data`. Or the bytes of an ext4 image, or `{ length, id, read(offset, into) }`, which is asked for them as they are needed (`Paged`; `id` is a hash of them that you vouch for: it stands for the disk in the world's identity, and what `read` gives isn't checked against it). Only this survives a power cut |
+| `disk` | `true`: an empty ext4 file system of 1 GiB at `/data`. Or the bytes of an ext4 image, or `{ length, id, read(offset, into) }`, which is asked for them as they are needed (`Paged`; `id` is a hash of them that you vouch for: it stands for the disk in the world's identity, and what `read` gives isn't checked against it). With `scratch: { put(block), get(key, into), drop(key) }` in it, the blocks of 4096 bytes that the machine writes go there, and not into memory (`Scratch`; it changes no run and no digest). Only this survives a power cut |
 | `jit` | `true`: compile hot code of the programs. Loops take about half as long, and a start no less. Not in Workers. Digests are equal only between runs with the same setting |
 | `memory` | in MiB. Default 96, or more if the files need it. All files are in memory |
 | `faults` | see below |

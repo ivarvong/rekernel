@@ -17,9 +17,9 @@ node ci.ts
 ```
 
 ```text
-passed  test/duration.test.js  115 ms
+passed  test/duration.test.js  112 ms
 passed  test/settings.test.js  137 ms
-passed  test/types.test.ts  165 ms
+passed  test/types.test.ts  161 ms
 
 3 runs, 3 passed, 0 failed, in 2.9 s on 3 threads. ms are virtual time.
 ```
@@ -31,28 +31,28 @@ node ci.ts --seeds 40 test/settings.test.js
 ```
 
 ```text
-FAILED  test/settings.test.js  seed 10  316 ms
-    ✔ keeps what was saved (41.581449ms)
-    ✖ saves by itself after a change (42.312584ms)
+FAILED  test/settings.test.js  seed 4  291 ms
+    ✔ keeps what was saved (30.383118ms)
+    ✖ saves by itself after a change (44.033666ms)
 ...
-    again: node ci.ts --replay test/settings.test.js --seed 10 --expect a98f0212363dbb23
+    again: node ci.ts --replay test/settings.test.js --seed 4 --expect c7c61ef60120bd63
 ```
 
 It takes about half a minute, and only failures are shown. Run that last line to have the failure again. With `--trace /tmp/settings` it also shows every system call on a file whose path has that in it. The first column is the time since the machine started, and the number is the thread:
 
 ```text
 ...
-  1.184559636 s  ci  node[73] openat(/tmp/settings-GACjAh/settings.json.new) = 21
+  1.175433281 s  ci  node[86] openat(/tmp/settings-FIngGh/settings.json.new) = 21
 ...
-  1.185090240 s  ci  node[74] openat(/tmp/settings-GACjAh/settings.json) = 22
-  1.185165409 s  ci  node[75] write(/tmp/settings-GACjAh/settings.json.new, "{"theme":"dark"}") = 16
+  1.175964729 s  ci  node[88] write(/tmp/settings-FIngGh/settings.json.new, "{"theme":"dark"}") = 16
+  1.175965395 s  ci  node[88] openat(/tmp/settings-FIngGh/settings.json) = 22
 ...
-  1.185264427 s  ci  node[74] read(/tmp/settings-GACjAh/settings.json) = 17 "{"theme":"light"}"
-  1.185328517 s  ci  node[75] renameat(/tmp/settings-GACjAh/settings.json.new, /tmp/settings-GACjAh/settings.json) = 0
+  1.176089693 s  ci  node[87] renameat(/tmp/settings-FIngGh/settings.json.new, /tmp/settings-FIngGh/settings.json) = 0
+  1.176090325 s  ci  node[87] read(/tmp/settings-FIngGh/settings.json) = 17 "{"theme":"light"}"
 ...
 ```
 
-The test read the old settings 64 millionths of a second before the new ones took their place. `--expect` compares the digest of the whole machine, and says so if it is another run. Watching doesn't change it. A digest belongs to one `dist/`: other code, packages or options give another.
+The test opened the old settings 124 millionths of a second before the new ones took their place. `--expect` compares the digest of the whole machine, and says so if it is another run. Watching doesn't change it. A digest belongs to one `dist/`: other code, packages or options give another.
 
 Outside the machine, on the same computer, this test failed in 0 of 100 runs while nothing else ran, and in 12 of 100 while other work did.
 
@@ -67,7 +67,7 @@ node ci.ts                       # exits with 1 if a test fails
 - **Install scripts don't run**, not even `prepare`. `image.ts` names the packages that have one. A package with a native part works if it ships a binary for `linux-arm64-musl`, and not if it compiles one when it is installed.
 - **Node** comes from Alpine Linux, whose build is a third of the size of nodejs.org's. [node.lock.json](node.lock.json) has the SHA-256 of all 20 packages. Alpine keeps only the newest build, so when one is gone, `node image.ts --update` takes the new ones and writes that file again. For another Node, give `--root` an arm64 root as a tar archive, such as `docker export` makes. The build of nodejs.org works too, in the same 64 MiB.
 - **Test files** are those named `*.test.js`, `*.spec.ts` and the like. They run with `node:test`, each in a process of its own, which starts as a copy: Node's modules and its TypeScript stripper are loaded, and your code isn't.
-- **Memory:** 64 MiB by default. `--memory 512` for a project that needs more.
+- **Memory:** 64 MiB, and 512 MiB of swap on the disk. A test that needs 217 MB in plain Node passes with that, in 28 s, and without swap it was stuck: not done after 25 minutes. `--memory 512` is faster where there is room, and `--swap` sets the other. V8 may want `--flags=--max-old-space-size=300` for a large heap.
 
 - **The date** is January 15, 2027 in every run.
 
@@ -83,7 +83,7 @@ curl localhost:8787/
 curl 'localhost:8787/?file=test/settings.test.js&seeds=20'
 ```
 
-[worker.ts](worker.ts) copies `dist/` into the SQLite of four objects once. From then on the disk is read from there, 64 KiB at a time, so Node's 48 MB never have to be in memory at once. If a test fails, the answer has the status 500. Give the seed and digest of a failure to `node ci.ts --replay`, and you have the same run on your own computer.
+[worker.ts](worker.ts) copies `dist/` into the SQLite of four objects once. From then on the disk is read from there, 64 KiB at a time, so Node's 48 MB never have to be in memory at once. What the machine writes, its swap above all, goes back there, in rows of 128 KiB. The answer says how many rows a run wrote, since written rows are what a Durable Object's storage charges for: 19 to 98 for the files of this project, and 1,197 for the test that needs 217 MB. If a test fails, the answer has the status 500. Give the seed and digest of a failure to `node ci.ts --replay`, and you have the same run on your own computer.
 
 `npx wrangler deploy` should work and **nobody has tried it**. It needs a paid plan, for a limit of five minutes of CPU for each request.
 
@@ -114,5 +114,6 @@ So this is 17 to 45 times slower than Node itself. It suits tests that mostly wa
 
 - **Races between CPU cores don't show.** The machine has one. We first planted a race between two file operations that failed in 2 or 3 of 100 runs outside. In the machine it never did, in 100 seeds. Pauses find tests that count on time, and threads that lose the CPU at a bad moment.
 - **Tests that measure real time** pass or fail by virtual time: an instruction takes a nanosecond, and waiting takes none of yours.
-- **A Durable Object has 128 MB,** and objects can share it. The machine takes 67 of them, and we counted up to 49 more. `workerd` on your computer has no such limit, so this is a count and not a test. Large projects need more than 64 MiB, and then only Node and browsers are left.
+- **A Durable Object has 128 MB,** and objects can share it. The machine takes 67 of them. Of the rest of our objects and buffers up to 32 are in use, and up to 62 are there if nobody collects the garbage in time, which `workerd` on your computer has no reason to: it has no such limit, so this is a count and not a test.
+- **Swap is slow.** A test that uses much more than 64 MiB all the time waits for it all the time.
 - **No network, no Docker, no second service** in this example. A second machine for a database is possible with the library, and isn't shown here.

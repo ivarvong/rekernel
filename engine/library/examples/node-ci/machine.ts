@@ -17,14 +17,22 @@ export const machine = (disk: Uint8Array | Paged, o: Settings = {}) => defineWor
 	machines: { ci: { disk, memory: o.memory ?? 64, files: { "/bin/up": up }, run: "up", env: { ...o.env, NODE_CI_FLAGS: o.flags ?? "" }, ...(o.jit ? { jit: true } : {}) } },
 	watch: { calls: false, keep: 0 },
 });
+// Swap, as in unkernel-worker: a file that takes no room before it is used, and in front of it a tenth of the memory for pages that lz4 makes smaller.
+// Linux starts to make room earlier than it would, since a small machine that waits for its disk has nothing left to give, and kills Node.
+const swapOn = (MiB: number): string => `cd /data && fallocate -l ${MiB}M .swap && chmod 600 .swap && mkswap .swap > /dev/null && swapon .swap
+z=/sys/module/zswap/parameters; echo lz4 > $z/compressor; echo 10 > $z/max_pool_percent; echo N > $z/shrinker_enabled; echo 1 > $z/enabled
+free=$(($(awk '/^MemTotal/ { print $2 }' /proc/meminfo) / 12)); [ $free -ge 4096 ] || free=4096; [ $free -le 8192 ] || free=8192
+cd /proc/sys/vm && echo $free > min_free_kbytes && echo 200 > watermark_scale_factor && echo 100 > swappiness
+`;
 /** About every 5 ms the whole machine stands still for up to 10, as a busy computer's does. This is what makes a flaky test fail. */
 const PAUSES: Record<string, Faults> = { ci: { interrupt: { every: "5ms", upTo: "10ms" } } };
 
-/** A machine in which Node has started and waits for a test file. */
-export async function ready(spec: ReturnType<typeof machine>): Promise<Snapshot> {
+/** A machine in which Node has started and waits for a test file. `swap`: MiB of it, on the disk. */
+export async function ready(spec: ReturnType<typeof machine>, swap = 512): Promise<Snapshot> {
 	await using w = await boot({ ...spec, seed: "node-ci" });
 	await w.waitFor(printed("node-ci: ready"), { for: "60s" });
 	await w.exec("ci", "sync; echo 3 > /proc/sys/vm/drop_caches"); // files that can be read again needn't be in the snapshot
+	if (swap) { const { code, output } = await w.exec("ci", swapOn(swap)); if (code) throw new Error(`no swap: ${output}`); }
 	return await w.snapshot(); // `await`, or the machine is gone before it is taken
 }
 

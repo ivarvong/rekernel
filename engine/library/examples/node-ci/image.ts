@@ -2,7 +2,8 @@
 // Makes dist/: a disk with Node, your project and its packages, and a machine on which Node has started.
 //
 //   node image.ts [project]        --memory 64    MiB of the machine
-//                                  --flags "..."  for Node, such as --jitless
+//                                  --swap 512     MiB of swap on the disk, or 0
+//                                  --flags="..."  for Node, such as --flags=--expose-gc
 //                                  --jit          compile hot code of the tests: for long computing, and not in a Worker
 //                                  --env A=b      a variable for the tests, as often as you like
 //                                  --update       take the newest Node that Alpine has, and write node.lock.json again
@@ -19,7 +20,7 @@ import { type Paged, boot } from "rekernel";
 import { machine, ready } from "./machine.ts";
 import { type Index, PIECE, type Packed, paged } from "./pack.ts";
 
-const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { memory: { type: "string", default: "64" }, flags: { type: "string", default: "" }, jit: { type: "boolean", default: false }, env: { type: "string", multiple: true, default: [] }, update: { type: "boolean", default: false }, root: { type: "string" }, out: { type: "string", default: "dist" } } });
+const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { memory: { type: "string", default: "64" }, swap: { type: "string", default: "512" }, flags: { type: "string", default: "" }, jit: { type: "boolean", default: false }, env: { type: "string", multiple: true, default: [] }, update: { type: "boolean", default: false }, root: { type: "string" }, out: { type: "string", default: "dist" } } });
 const here = import.meta.dirname; if (!existsSync(resolve(positionals[0] ?? here))) { console.error(`There is no ${positionals[0]}`); process.exit(1); }
 const project = resolve(positionals[0] ?? join(here, "project")), out = resolve(o.out!);
 const env = Object.fromEntries(o.env!.map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
@@ -153,7 +154,7 @@ function pack(p: Paged): Packed {
 	return { length: p.length, id: p.id, pieces };
 }
 const image = w.disk("m"), disk = pack(image), mib = Number(o.memory);
-const s = await ready(machine(paged(image as unknown as Packed, (n) => { const b = new Uint8Array(PIECE); image.read(n * PIECE, b); return b; }), { memory: mib, flags: o.flags, env, jit: o.jit }));
+const s = await ready(machine(paged(image as unknown as Packed, (n) => { const b = new Uint8Array(PIECE); image.read(n * PIECE, b); return b; }), { memory: mib, flags: o.flags, env, jit: o.jit }), Number(o.swap));
 await w.dispose();
 const { head, memory } = s.parts(), packed = pack(memory[0]!);
 close();

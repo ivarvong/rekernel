@@ -48,7 +48,7 @@ const plain = (s: Snapshot, apart = false): unknown => ({
 	host: {
 		...s.host,
 		queue: { h: s.host.queue.sorted(), seq: s.host.queue.seq },
-		disks: s.host.disks.map((d) => ({ id: d.id, size: d.size, readOnly: d.readOnly, cacheBytes: d.cacheBytes, view: [...d.view], durable: [...d.durable], cache: d.cache, seq: d.seq, stats: d.stats })),
+		disks: s.host.disks.map((d) => ({ id: d.id, size: d.size, readOnly: d.readOnly, cacheBytes: d.cacheBytes, ...d.written(), seq: d.seq, stats: d.stats })),
 	},
 });
 function revive(x: any, image: Image): Snapshot {
