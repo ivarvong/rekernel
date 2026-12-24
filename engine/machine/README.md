@@ -2,7 +2,7 @@
 
 A whole Linux machine that is a function of its image, its seed and its inputs. Give it the same three and you get the same bytes: every instruction, every packet, all of its memory, its disks. You can stop it anywhere, take a snapshot, and continue from there as often as you like, with the same luck or with other luck. Several machines on a simulated network are one such function too.
 
-It is 2,000 lines of TypeScript around one WebAssembly module, which holds the Linux kernel and an emulator for arm64 programs. Unchanged arm64 binaries run in it. It is meant for finding, repeating and taking apart failures that depend on timing, lost packets and power cuts.
+It is 2,000 lines of TypeScript around one WebAssembly module, [unkernel](https://github.com/pithings/unkernel)'s, with [our patches](../../kernel/README.md#what-our-patches-do). It holds the Linux kernel and an emulator for arm64 programs. Unchanged arm64 binaries run in it. It is meant for finding, repeating and taking apart failures that depend on timing, lost packets and power cuts.
 
 - [First example](#first-example)
 - [Two machines, a bad network and a power cut](#two-machines-a-bad-network-and-a-power-cut)

@@ -1,10 +1,10 @@
 # Related projects
 
-Read in December 2026 on their own pages. None of them was measured here, and only QEMU was run, to [compare our processor with it](../engine/multi-os/CLAIMS.md).
+rekernel's library runs on the kernel of [unkernel](https://github.com/pithings/unkernel), with our patches. The others were read in December 2026 on their own pages. None of them was measured here, and only QEMU was run, to [compare our processor with it](../engine/multi-os/CLAIMS.md).
 
 | | Runs | On | Repeats by | Also has |
 |---|---|---|---|---|
-| **rekernel** | arm64 Linux programs on its own kernel, or unmodified arm64 Linux and FreeBSD kernels and illumos's arm64 port | Node, no special rights; the library also in `workerd` | computing the run again from its seed | forks, faults; the library also several machines in one run |
+| **rekernel** | arm64 Linux programs on unkernel's Linux, or unmodified arm64 Linux and FreeBSD kernels and illumos's arm64 port | Node, no special rights; the library also in `workerd` | computing the run again from its seed | forks, faults; the library also several machines in one run |
 | [Antithesis](https://antithesis.com/blog/deterministic_hypervisor/) | several containers in one virtual machine | its own hypervisor on Intel processors, as a service | the same | faults, forks, a guided search |
 | [OpenThesis](https://github.com/openthesis/openthesis) | containers | Linux with KVM; a slower mode uses unmodified QEMU | the same. With KVM, fully only with a patched host kernel | faults, forks, a guided search, shrinking |
 | [Rewind](https://rewindvm.dev) | x86-64 Linux programs | Linux with KVM | the same | stepping back and forth, gdb, forks |

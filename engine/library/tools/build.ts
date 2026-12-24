@@ -38,7 +38,7 @@ writeFileSync(`${k}id.d.ts`, "export declare const id: string;\n");
 copyFileSync(`${engine}../LICENSES/GPL-2.0.txt`, `${k}LICENSE`);
 writeFileSync(`${k}README.md`, readFileSync(`${here}kernel-package.md`, "utf8").replace("\n\n## What is in it", (h) => (tested ? h : `\n\n**This isn't the build that rekernel is tested with.** Its kernel.wasm has the SHA-256 ${sha}, and the tested one ${SHA}. Recipes, snapshots and digests don't carry over between the two.${h}`)).replace("SOURCE_SHA256", sum ?? "(not made yet: this package was built to be tried on one computer, and isn't to be passed on)"));
 json(`${k}package.json`, {
-	name: "rekernel-kernel", version: KERNEL_VERSION, description: "Linux 7.3.4 compiled to WebAssembly, with an arm64 emulator: the kernel that rekernel runs", license: "GPL-2.0-only", type: "module", repository, ...(sum ? {} : { private: true }),
+	name: "rekernel-kernel", version: KERNEL_VERSION, description: "unkernel's Linux 7.3.4 in WebAssembly with its arm64 emulator, and rekernel's patches: the kernel that rekernel runs", license: "GPL-2.0-only", type: "module", repository, ...(sum ? {} : { private: true }),
 	exports: { ".": { types: "./index.d.ts", default: "./index.js" }, "./id": { types: "./id.d.ts", default: "./id.js" }, "./kernel.wasm": "./kernel.wasm", "./package.json": "./package.json" },
 	files: ["kernel.wasm", "id.js", "id.d.ts", "index.js", "index.d.ts", "LICENSE", "README.md"],
 });

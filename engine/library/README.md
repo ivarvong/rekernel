@@ -2,7 +2,7 @@
 
 Run arm64 Linux programs, unmodified, in a machine that your code controls. You see what they do as one stream of events: every system call with its data, every packet, disk request and line of output. You decide the seed, the time, the faults. The same seed gives the same run, to the last byte, so you can make a run again, look closer, go back to any moment of it, and try what else could have happened from there.
 
-The machine is a real Linux kernel, compiled to WebAssembly. It runs inside your Node process or a Durable Object, with no root, no hypervisor and no container.
+The machine is [unkernel](https://github.com/pithings/unkernel)'s Linux, compiled to WebAssembly, with [our patches](https://github.com/ivarvong/rekernel/blob/main/kernel/README.md#what-our-patches-do). It runs inside your Node process or a Durable Object, with no root, no hypervisor and no container.
 
 **Status:** version 0.1, not on npm yet. Tested on x86-64 Linux with Node 24. Never run on Cloudflare's network, only in `workerd` on our own computer. [In a browser](#in-a-browser) it is new, and nobody has opened it in one yet.
 
@@ -82,7 +82,7 @@ machines: { m: { files: { "/bin/app": readFileSync("app") }, run: "app --port 80
 | Rust | `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --release --target aarch64-unknown-linux-musl`, after `rustup target add aarch64-unknown-linux-musl` |
 | C | `zig cc -target aarch64-linux-musl -static -o app app.c` |
 
-A C program that computes a lot can be [compiled ahead of time](https://github.com/ivarvong/rekernel/tree/main/engine/aot) instead: `compiled: { "/bin/app": readFileSync("app.wasm") }`. It needs the source and our compiler, and some things don't work, such as threads. `jq` ran about 20 times as fast.
+A C program that computes a lot can be [compiled ahead of time](https://github.com/ivarvong/rekernel/tree/main/engine/aot) instead: `compiled: { "/bin/app": readFileSync("app.wasm") }`. It needs the source and our compiler, and some things don't work, such as threads. `jq` ran 16 to 32 times as fast.
 
 Anything else, such as Python, or a program with shared libraries, comes with its whole root file system, as a container image:
 

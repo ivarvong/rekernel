@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// README.md, and the example on the front page, as a reader meets them: the packages are built and installed into an empty folder, its files are written there, its commands are run, and what
-// they print must be what it says. `node test/readme.test.ts write` puts in what they print, where that differs. Needs tsc (see tools/build.ts), and UBUNTU=<the archive that the front page downloads> for two of the examples.
+// README.md, and the examples in docs/guide.md, as a reader meets them: the packages are built and installed into an empty folder, its files are written there, its commands are run, and what
+// they print must be what it says. `node test/readme.test.ts write` puts in what they print, where that differs. Needs tsc (see tools/build.ts), and UBUNTU=<the archive that the guide downloads> for two of the examples.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ execFileSync("npm", ["install", "--silent", "--no-audit", "--no-fund", "--offlin
 if (process.env.UBUNTU) copyFileSync(process.env.UBUNTU, join(dir, "ubuntu.tar.gz"));
 
 const plain = (s: string): string => s.replace(/in [\d.]+ s\b( on \d+ threads?)?/g, "in N s").trimEnd();
-for (const page of ["README.md", "../../README.md"]) {
+for (const page of ["README.md", "../../docs/guide.md"]) {
 	let readme = readFileSync(at(page), "utf8"), out: string[] | null = null;
 	for (const [whole, lang, body] of [...readme.matchAll(/```(\w+)\n(.*?)```/gs)]) {
 		const file = /^\/\/ (\S+\.ts)\n/.exec(body!)?.[1];

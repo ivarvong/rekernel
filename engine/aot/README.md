@@ -1,6 +1,6 @@
 # Programs compiled ahead of time
 
-A machine runs arm64 programs in an emulator, at about 100 million instructions a second. A C program whose source you have can be compiled to WebAssembly instead, before the machine starts. Then the JavaScript engine turns it into code for your processor, and `jq` runs about 20 times as fast, and 2 to 3 times slower than without a machine ([below](#speed)). It is still a process of the machine's Linux: it has a pid, its system calls go to the same kernel, signals end it, and pipes connect it with arm64 programs. The run can still be repeated exactly, stopped, copied and watched.
+A machine runs arm64 programs in an emulator, at about 100 million instructions a second. A C program whose source you have can be compiled to WebAssembly instead, before the machine starts. Then the JavaScript engine turns it into code for your processor, and `jq` ran 16 to 32 times as fast, and 1.6 to 4.6 times slower than without a machine ([below](#speed)). It is still a process of the machine's Linux: it has a pid, its system calls go to the same kernel, signals end it, and pipes connect it with arm64 programs. The run can still be repeated exactly, stopped, copied and watched.
 
 This is for programs compiled from their source with our C library. It isn't a way to make an existing arm64 program faster.
 
