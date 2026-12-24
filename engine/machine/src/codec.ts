@@ -2,7 +2,7 @@
 // Snapshots as bytes. The images of the disks aren't in them, only what was written over them: decoding needs the same Image.
 import { type Image, SNAPSHOT, type Snapshot, snapshotDigest } from "./machine.ts";
 import { type WorldSnapshot, worldSnapshotDigest } from "./world.ts";
-import { checkDisks, disksOf } from "./disk.ts";
+import { type Paged, checkDisks, disksOf } from "./disk.ts";
 import { EventQueue, type HostEvent } from "./util.ts";
 
 const MAGIC = 0x314d5644; // "DVM1"
@@ -38,8 +38,12 @@ export function unpack(b: Uint8Array): any {
 	return JSON.parse(new TextDecoder().decode(b.subarray(12, body)), (_k, x) => (x && typeof x === "object" && Array.isArray(x.$b) ? b.slice(body + x.$b[0], body + x.$b[0] + x.$b[1]) : x && typeof x === "object" && typeof x.$n === "string" ? BigInt(x.$n) : x));
 }
 
-const plain = (s: Snapshot): unknown => ({
+const all = (d: Uint8Array | Paged): Uint8Array => { if (d instanceof Uint8Array) return d; const b = new Uint8Array(d.length); d.read(0, b); return b; };
+const NONE = new Uint8Array(0);
+/** `apart`: without its memory. */
+const plain = (s: Snapshot, apart = false): unknown => ({
 	...s,
+	data: apart ? NONE : all(s.data),
 	pages: new Uint8Array(s.pages.buffer, s.pages.byteOffset, s.pages.byteLength),
 	host: {
 		...s.host,
@@ -68,11 +72,12 @@ function revive(x: any, image: Image): Snapshot {
 export const encodeSnapshot = (s: Snapshot): Uint8Array => pack(plain(s));
 /** Checks the digest, and that the image has the disks that the snapshot was taken on. */
 export const decodeSnapshot = (b: Uint8Array, image: Image): Snapshot => revive(unpack(b), image);
-export const encodeWorld = (s: WorldSnapshot): Uint8Array => pack({ ...s, nodes: Object.fromEntries(Object.entries(s.nodes).map(([k, v]) => [k, plain(v as Snapshot)])) });
-export const decodeWorld = (b: Uint8Array, images: Record<string, Image>): WorldSnapshot => {
+/** `apart`: without the machines' memories, which decodeWorld() then has to be given. */
+export const encodeWorld = (s: WorldSnapshot, apart = false): Uint8Array => pack({ ...s, nodes: Object.fromEntries(Object.entries(s.nodes).map(([k, v]) => [k, plain(v as Snapshot, apart)])) });
+export const decodeWorld = (b: Uint8Array, images: Record<string, Image>, memory?: Record<string, Uint8Array | Paged>): WorldSnapshot => {
 	const x = unpack(b);
 	if (x.version !== SNAPSHOT || !x.names) throw new Error(`world snapshot: version ${x.version}, this host takes ${SNAPSHOT}`);
-	const s: WorldSnapshot = { ...x, nodes: Object.fromEntries(x.names.map((k: string) => { if (!images[k]) throw new Error(`no image for ${k}`); return [k, revive(x.nodes[k], images[k])]; })) };
+	const s: WorldSnapshot = { ...x, nodes: Object.fromEntries(x.names.map((k: string) => { if (!images[k]) throw new Error(`no image for ${k}`); return [k, revive(memory ? { ...x.nodes[k], data: memory[k] } : x.nodes[k], images[k])]; })) };
 	const got = worldSnapshotDigest(s);
 	if (got !== s.digest) throw new Error(`world snapshot: digest ${got}, expected ${s.digest}`);
 	return s;

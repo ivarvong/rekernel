@@ -4,6 +4,7 @@
 // It is a pure function of its machines, its seed and its journal: the list of what the caller did to it, each with its virtual time.
 // So a moment in the past is the journal played again up to there, and a run that failed is a few hundred bytes of JSON.
 import { type Digest, type Image, type PowerMode, SNAPSHOT, SnapshotRefused } from "../../machine/src/machine.ts";
+import { type Paged, idOf } from "../../machine/src/disk.ts";
 import { type LinkFaults, World as Core, type WorldSnapshot } from "../../machine/src/world.ts";
 import type { NodeSpec } from "../../machine/src/member.ts";
 import { decodeWorld, encodeWorld, pack, unpack } from "../../machine/src/codec.ts";
@@ -42,8 +43,10 @@ export interface MachineSpec {
 	env?: Record<string, string>;
 	/** Memory in MiB. Default: 96, or more if the files are large. */
 	memory?: number;
-	/** A disk of 1 GiB with an empty ext4 file system, mounted at /data. It is what survives a power cut. Or the bytes of an ext4 image of your own. */
-	disk?: boolean | Uint8Array;
+	/** A disk of 1 GiB with an empty ext4 file system, mounted at /data. It is what survives a power cut. Or an ext4 image of your own: its bytes, or a Paged, which is read as it is needed. */
+	disk?: boolean | Uint8Array | Paged;
+	/** Compile hot code of the programs. Long computing takes about half as long, and a start no less. Not in Workers. Digests are equal only between runs with the same setting. Default false. */
+	jit?: boolean;
 	faults?: Faults;
 	/** Default: that of the world. */
 	kernel?: Kernel;
@@ -106,6 +109,8 @@ export interface BranchOptions {
 	/** By machine. They replace all of its faults. */
 	faults?: Record<string, Faults>;
 	watch?: Watch;
+	/** A world of the same machines that you are done with. It ends here, and the branch takes its memory: only a collector frees memory, at its leisure, and in 128 MB there is no room for two. */
+	into?: World;
 }
 
 /** Why run() returned. */
@@ -161,9 +166,9 @@ export class Mismatch extends Error { override name = "Mismatch"; }
 // ---- what the caller may write ---------------------------------------------------------------------------------------------------------
 
 const KEYS: Record<string, string[]> = {
-	spec: ["machines", "network", "properties", "watch", "kernel", "seed", "setup", "test"], machine: ["files", "root", "compiled", "run", "env", "memory", "disk", "faults", "kernel"], faults: ["interrupt", "disk"], interrupt: ["every", "upTo"],
+	spec: ["machines", "network", "properties", "watch", "kernel", "seed", "setup", "test"], machine: ["files", "root", "compiled", "run", "env", "memory", "disk", "jit", "faults", "kernel"], faults: ["interrupt", "disk"], interrupt: ["every", "upTo"],
 	disk: ["read", "write", "flush", "jitter", "error", "slow"], slow: ["chance", "upTo"], link: ["latency", "jitter", "loss", "duplicate", "corrupt", "slow"], network: ["latency", "jitter", "loss", "duplicate", "corrupt", "slow", "links"],
-	watch: ["calls", "data", "programs", "compare", "repeats", "profile", "keep"], run: ["for", "until", "stop", "signal"], waitFor: ["for", "orFail", "signal"], exec: ["for", "signal"], branch: ["seed", "network", "faults", "watch"], powerCut: ["at", "mode"], partition: ["oneWay"], replay: ["until", "watch"], rewind: ["watch"],
+	watch: ["calls", "data", "programs", "compare", "repeats", "profile", "keep"], run: ["for", "until", "stop", "signal"], waitFor: ["for", "orFail", "signal"], exec: ["for", "signal"], branch: ["seed", "network", "faults", "watch", "into"], powerCut: ["at", "mode"], partition: ["oneWay"], replay: ["until", "watch"], rewind: ["watch"],
 };
 /** Node runs TypeScript without checking it, so a misspelt setting would do nothing, silently. */
 export function known(kind: string, x: object | undefined, where: string): void {
@@ -184,7 +189,8 @@ const typed = (m: MachineSpec, where: string): void => {
 		if (!isCompiled(p)) throw new TypeError(`${where}.compiled[${JSON.stringify(k)}] is the bytes of a WebAssembly module, a WebAssembly.Module, or { program, memory }, not ${said(v)}`);
 		if (!Number.isInteger(n) || n! < 1 || n! > 16384) throw new RangeError(`${where}.compiled[${JSON.stringify(k)}].memory is a whole number of MiB from 1 to 16384, not ${said(n)}`);
 	}
-	if (m.disk !== undefined && typeof m.disk !== "boolean" && !((m.disk as unknown) instanceof Uint8Array)) throw new TypeError(`${where}.disk is true or the bytes of an ext4 image, not ${said(m.disk)}`);
+	if (m.disk !== undefined && typeof m.disk !== "boolean" && !((m.disk as unknown) instanceof Uint8Array) && !(typeof (m.disk as Paged)?.read === "function" && typeof (m.disk as Paged).id === "string" && Number.isSafeInteger(m.disk.length))) throw new TypeError(`${where}.disk is true or the bytes of an ext4 image, in memory or as { length, id, read }, not ${said(m.disk)}`);
+	if (m.jit !== undefined && typeof m.jit !== "boolean") throw new TypeError(`${where}.jit is true or false, not ${said(m.jit)}`);
 };
 const isCompiled = (x: unknown): x is Uint8Array | WebAssembly.Module => x instanceof Uint8Array || x instanceof WebAssembly.Module;
 /** A seed is written into recipes as a text. */
@@ -226,7 +232,8 @@ async function build(spec: WorldSpec, kernel: Kernel): Promise<Built> {
 	knownNetwork(spec.network, names);
 	for (const n of names) { known("machine", machines[n], `machines.${n}`); knownFaults(machines[n]!.faults, `machines.${n}.faults`); typed(machines[n]!, `machines.${n}`); possible(machines[n], machines[n]!.faults, `machines.${n}.faults`); }
 	// Files are compared by identity: whoever writes into the bytes of one that a world was made of makes another world without a word.
-	const say = (v: unknown): unknown => { if (v instanceof Uint8Array || v instanceof WebAssembly.Module) { if (!numbers.has(v)) numbers.set(v, next++); return { bytes: numbers.get(v) }; } return v && typeof v === "object" ? Object.entries(v).map(([k, x]) => [k, say(x)]) : v; };
+	// A Paged too: another object with the same id is another way to read, which may be the only one that still works.
+	const say = (v: unknown): unknown => { if (v instanceof Uint8Array || v instanceof WebAssembly.Module) { if (!numbers.has(v)) numbers.set(v, next++); return { bytes: numbers.get(v) }; } if (typeof (v as Paged | null)?.read === "function") { const p = v as Paged; if (!numbers.has(p)) numbers.set(p, next++); return { image: `${p.length}:${p.id}`, read: numbers.get(p) }; } return v && typeof v === "object" ? Object.entries(v).map(([k, x]) => [k, say(x)]) : v; };
 	const kernels = names.map((n) => machines[n]!.kernel ?? kernel), called = kernels.map((k) => `${k.os} ${k.id}`), on = new Set(called).size === 1 ? called[0]! : called.map((k, i) => `${names[i]}: ${k}`).join(", ");
 	for (const [i, k] of kernels.entries()) if (k.os !== "linux") throw new Error(`${names[i]}: this rekernel runs Linux and not ${said(k.os)}`);
 	const like = JSON.stringify([on, names.map((n) => { const { faults: _, kernel: __, ...m } = machines[n]!; return [n, say(m)]; })]);
@@ -236,6 +243,8 @@ async function build(spec: WorldSpec, kernel: Kernel): Promise<Built> {
 	for (const n of names) h.str(canon(faultsOf(machines[n]!.faults)));
 	return { ...m, spec, kernel, kernels, on, id: h.str(canon(linksOf(spec.network))).hex() };
 }
+/** The part of an image that says where its superblocks are. */
+const head = (d: Uint8Array | Paged): Uint8Array => { if (d instanceof Uint8Array) return d; const b = new Uint8Array(Math.min(d.length, 4096)); d.read(0, b); return b; };
 async function make(machines: WorldSpec["machines"], kernels: Kernel[]): Promise<Made> {
 	const names = Object.keys(machines);
 	const images: Image[] = [], programs: Built["programs"] = [], data: Built["data"] = [], compiled = new Set<string>();
@@ -257,11 +266,12 @@ async function make(machines: WorldSpec["machines"], kernels: Kernel[]): Promise
 		images.push({
 			kernel: kernel.module, kernelId: kernel.id, exact: true, hash: kernel.hash, initrd: join([base, new Uint8Array((4 - (base.length % 4)) % 4), extra]), memoryMiB, cmdline: `console=hvc0 quiet rdinit=/init initramfs_options=size=${Math.max(memoryMiB - 40, Math.ceil((1.05 * unpacked) / MiB) + 8)}m`, // full before the memory is
 			...(native.length ? { native } : {}),
-			disks: m.disk ? [m.disk === true ? { base: await blankDisk(), size: DISK_BYTES, whole: superblocks(await blankDisk()) } : { base: m.disk, whole: superblocks(m.disk) }] : [],
+			disks: m.disk ? [m.disk === true ? { base: await blankDisk(), size: DISK_BYTES, whole: superblocks(await blankDisk()) } : { base: m.disk, whole: superblocks(head(m.disk)) }] : [],
 		});
 	}
 	const h = new Hash64(0x1d);
-	images.forEach((i, k) => h.str(names[k]!).str(contentId(i.initrd!, i.hash)).num(i.memoryMiB!).str(i.disks![0] ? contentId(i.disks![0].base, i.hash) : ""));
+	images.forEach((i, k) => h.str(names[k]!).str(contentId(i.initrd!, i.hash)).num(i.memoryMiB!).str(i.disks![0] ? idOf(i.disks![0].base, i.hash) : ""));
+	names.forEach((n) => { if (machines[n]!.jit) h.str(`jit ${n}`); });
 	return { names, images, programs, data, compiled, files: h.hex() };
 }
 const modules = new WeakMap<object, Promise<WebAssembly.Module>>();
@@ -285,6 +295,8 @@ interface Extra { sides: Side[]; /** Events that a machine ahead of the others h
 const BUSY = "the world is running: await one call before you make the next";
 /** The hash at the end of an encoded snapshot, padded. */
 const SEAL = 32;
+/** `memory`: that of each machine, in their order. */
+export interface SnapshotParts { head: Uint8Array; memory: Paged[] }
 /** A moment of a world, as data. It never changes, and any number of worlds can go on from it. */
 export class Snapshot {
 	readonly t: number;
@@ -298,19 +310,26 @@ export class Snapshot {
 	/** Another world that goes on from here. With a `seed`, its luck is new. Without, it does exactly what the original does. It is watched as the original is, unless you say otherwise. */
 	branch(o: BranchOptions = {}): Promise<World> { return World.from(this.#built, this, o.watch === undefined ? { ...o, watch: this.#watch } : o); }
 	/** For a file or a database. loadSnapshot() reads it, with the same machines: files and disk images aren't in it. */
-	encode(): Uint8Array {
-		const b = pack({ rekernel: RUN, kernel: this.#built.on, machines: this.extra.machines, extra: flat(this.extra), core: encodeWorld(this.core) });
+	encode(): Uint8Array { return this.#encode(false); }
+	/** The same, with the machines' memories apart: for a store that can't have all of it in memory at once. */
+	parts(): SnapshotParts { return { head: this.#encode(true), memory: this.#built.names.map((n): Paged => { const { data: d, digest } = this.core.nodes[n] as { data: Uint8Array | Paged; digest: string }; return d instanceof Uint8Array ? { length: d.length, id: digest, read: (o, into) => into.set(d.subarray(o, o + into.length)) } : d; }) }; }
+	#encode(apart: boolean): Uint8Array {
+		const b = pack({ rekernel: RUN, kernel: this.#built.on, machines: this.extra.machines, extra: flat(this.extra), core: encodeWorld(this.core, apart), ...(apart ? { apart } : {}) });
 		return join([b, new TextEncoder().encode(contentId(b, this.#built.kernel.hash).padEnd(SEAL))]);
 	}
-	/** @internal */ static decode(b: Built, bytes: Uint8Array): Snapshot {
+	/** @internal */ static decode(b: Built, from: Uint8Array | SnapshotParts): Snapshot {
 		let x: any;
+		const bytes = from instanceof Uint8Array ? from : from.head, memory = from instanceof Uint8Array ? undefined : from.memory;
 		const n = bytes.length - SEAL;
 		try { x = unpack(bytes.subarray(0, n)); } catch (e) { throw new Mismatch("these bytes aren't a snapshot, or not all of one", { cause: e }); }
 		if (x.rekernel !== RUN) throw new Mismatch(`the snapshot was taken with run version ${x.rekernel}, and this rekernel has ${RUN}`);
 		if (new TextDecoder().decode(bytes.subarray(n)).trimEnd() !== contentId(bytes.subarray(0, n), b.kernel.hash)) throw new Mismatch("the snapshot is damaged");
 		if (x.kernel !== b.on) throw new Mismatch(`the snapshot was taken with kernel ${x.kernel}, not ${b.on}`);
 		if (x.machines !== b.id) throw new Mismatch("the snapshot was taken of other machines: other files, disks, memory, faults or network");
-		return new Snapshot(b, decodeWorld(x.core, Object.fromEntries(b.names.map((n, i) => [n, b.images[i]!]))), unflat(x.extra as Flat) as Extra, b.spec.watch ?? {});
+		if (!!x.apart !== !!memory || (memory && memory.length !== b.names.length)) throw new Mismatch(memory ? "these parts don't belong together" : "this is only the head of a snapshot: give loadSnapshot() all of its parts()");
+		let core: WorldSnapshot;
+		try { core = decodeWorld(x.core, Object.fromEntries(b.names.map((n, i) => [n, b.images[i]!])), memory && Object.fromEntries(b.names.map((n, i) => [n, memory[i]!]))); } catch (e) { throw memory ? new Mismatch("the memory of the snapshot isn't the one that its head speaks of", { cause: e }) : e; }
+		return new Snapshot(b, core, unflat(x.extra as Flat) as Extra, b.spec.watch ?? {});
 	}
 }
 
@@ -415,14 +434,18 @@ export class World {
 		w.#core = await Core.boot({ seed: w.#boot, nodes: w.#nodes(w.#firstFaults()), ...linksOf(spec.network), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
 		return w;
 	}
-	/** @internal */ static async load(spec: WorldSpec, kernel: Kernel, bytes: Uint8Array): Promise<Snapshot> { return Snapshot.decode(await build(spec, kernel), bytes); }
+	/** @internal */ static async load(spec: WorldSpec, kernel: Kernel, bytes: Uint8Array | SnapshotParts): Promise<Snapshot> { return Snapshot.decode(await build(spec, kernel), bytes); }
 	/** @internal */ static async from(b: Built, s: Snapshot, o: BranchOptions): Promise<World> {
 		known("branch", o, "branch()"); knownNetwork(o.network, b.names);
 		for (const [k, f] of Object.entries(o.faults ?? {})) knownFaults(f, `faults.${k}`);
 		for (const [k, f] of Object.entries(o.faults ?? {})) { if (!b.names.includes(k)) throw new Error(`no machine ${k}`); possible(b.spec.machines[k], f, `faults.${k}`); }
 		const seed = o.seed === undefined ? undefined : seedOf(o.seed, "branch()");
+		if (o.into !== undefined && !(o.into instanceof World)) throw new TypeError(`branch(): into is a world, not ${said(o.into)}`);
+		if (o.into && (o.into.#over || o.into.#b.id !== b.id)) throw new Error(o.into.#over ? "branch(): the world for `into` is over already, and its memory is gone" : "branch(): the world for `into` has other machines");
+		const memory = o.into && [...o.into.#core.nodes.values()].map((m) => m.memory);
+		await o.into?.dispose();
 		const w = new World(b, s.extra.seed, o.watch!, s.extra);
-		w.#core = await Core.restore(s.core, { seed, nodes: w.#nodes(Object.fromEntries(Object.entries(o.faults ?? {}).map(([k, f]) => [k, faultsOf(f)]))), ...(o.network ? linksOf(o.network) : {}), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
+		w.#core = await Core.restore(s.core, { seed, nodes: w.#nodes(Object.fromEntries(Object.entries(o.faults ?? {}).map(([k, f]) => [k, faultsOf(f)])), memory), ...(o.network ? linksOf(o.network) : {}), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
 		w.#origin = w.#latest = s;
 		if (seed !== undefined) w.#random = new Prng(String(w.#core.opts.seed), "rekernel/random");
 		if (seed !== undefined || o.network || o.faults) w.#steps.push({ ...w.#mark(), do: "branch", ...(seed === undefined ? {} : { seed }), ...(o.network ? { network: o.network } : {}), ...(o.faults ? { faults: o.faults } : {}) });
@@ -454,7 +477,7 @@ export class World {
 				say({ type: "call", t: c.done < 0 ? this.#observers[i]!.now() : c.done, machine: name, name: c.name, program, pid: c.tgid, tid: c.tid, began: c.t, args: c.args, ret: c.ret === undefined ? undefined : Number(c.ret), error: errno(c.ret === undefined ? undefined : Number(c.ret)), file: c.files[0], address: addressIn(c), files: c.files, paths: c.paths, given: c.given, got: c.got, cut: c.cut, noData: c.noData });
 			};
 			return {
-				name, image: this.#b.images[i]!, faults: faults[name], memory: memories[i],
+				name, image: this.#b.images[i]!, faults: faults[name], memory: memories[i], jit: this.#b.spec.machines[name]!.jit,
 				observer: () => {
 					side().missed += this.#observers[i]?.missed ?? 0;
 					const known = side().known, o: Observer = new Observer({
@@ -616,6 +639,13 @@ export class World {
 	}
 	/** A hash of everything: all memory, disks, clocks, frames on their way. */
 	async digest(): Promise<string> { return (await this.#core.digest()).hash; }
+	/** The disk of a machine as it stands: what its base image and all completed writes make. Good until the world goes on. To make an image: `sync` in the machine first. */
+	disk(machine: string): Paged {
+		this.#known(machine);
+		const d = this.#core.nodes.get(machine)!.disks[0];
+		if (!d) throw new Error(`${machine} has no disk`);
+		return { length: d.size, id: d.digest(), read: (offset, into) => d.read(offset, into) };
+	}
 	/** By machine, with the count of instructions that its programs have executed. */
 	async digests(): Promise<Record<string, Digest>> { return (await this.#core.digest()).nodes; }
 	/** A whole number from 0 up to but not `n`, drawn from the seed: for a script that makes choices of its own. */

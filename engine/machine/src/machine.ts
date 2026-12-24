@@ -12,7 +12,7 @@
 //           code runs is delivered at its instruction: the kernel's sampling hook (kwtel) stops the CPU there, which gives
 //           the host an import call at that instruction, where it raises the interrupt.
 // Entropy.  A stream per consumer, keyed by (seed, name).
-import { type Disk, type DiskSpec, checkDisks, disksOf } from "./disk.ts";
+import { type Disk, type DiskSpec, type Paged, checkDisks, disksOf } from "./disk.ts";
 import { DetJit } from "./jit.ts";
 import { type NativeProgram, type NativeState, type NativeWatch, NativeHost } from "../../aot/src/native.ts";
 import { EventQueue, Hash64, type HostEvent, Prng, type PrngState, canon, contentId, copyOf, forkSeed, hashBytes, needJspi } from "./util.ts";
@@ -169,7 +169,8 @@ export interface Snapshot {
 	memoryBytes: number;
 	/** Indices of the 4 KiB pages that aren't zero, and their contents. Pages the kernel had free are left out. */
 	pages: Uint32Array;
-	data: Uint8Array;
+	/** Paged: a snapshot larger than what may be in memory beside the machine. */
+	data: Uint8Array | Paged;
 	host: HostState;
 	/**
 	 * Of all of the above. Equal digests, equal machines: with the same options (a restore may choose `faults`, `telemetry`, `net`
@@ -198,6 +199,8 @@ const OPS = ["read", "write", "flush"] as const;
 const BIG = 2 ** 40;
 const DROPPED = Symbol("stack dropped");
 const PAGE = 4096;
+/** For what a disk request reads, on its way into the guest: nothing keeps it. */
+const READ = new Uint8Array(1 << 17);
 /** Longer than a machine takes to park or to give up on it (2 s), with a sync before. */
 const PARK_NS = 60e9;
 const enc = new TextEncoder();
@@ -353,7 +356,12 @@ export class Machine {
 		if (m.banner !== s.banner) throw new Error(`snapshot of another kernel: ${s.banner}`);
 		// Over the data segments that instantiation applied.
 		m.u8.fill(0, 0, opts.memory ? m.u8.length : Math.min(m.u8.length, Math.ceil(Number(m.ex._end.value) / PAGE) * PAGE));
-		for (let i = 0; i < s.pages.length; i++) m.u8.set(s.data.subarray(i * PAGE, (i + 1) * PAGE), s.pages[i]! * PAGE);
+		if (s.data instanceof Uint8Array) for (let i = 0; i < s.pages.length; i++) m.u8.set(s.data.subarray(i * PAGE, (i + 1) * PAGE), s.pages[i]! * PAGE);
+		// Neighbours in one go, up to 1 MiB.
+		else for (let i = 0, n: number; i < s.pages.length; i += n) {
+			for (n = 1; n < 256 && s.pages[i + n] === s.pages[i]! + n; n++);
+			s.data.read(i * PAGE, m.u8.subarray(s.pages[i]! * PAGE, (s.pages[i]! + n) * PAGE));
+		}
 		m.#skew = h.skew; m.#reads = h.reads; m.#cpu = h.cpu; m.#telRead = h.telRead; m.#telCalls = h.telCalls;
 		m.queue = h.queue.clone();
 		m.disks = h.disks.map((d) => d.clone());
@@ -620,7 +628,7 @@ export class Machine {
 				const op = e.op as number, status = e.status as number;
 				if (!status) {
 					if (op === 0) {
-						const dst = new Uint8Array(e.bytes as number);
+						const n = e.bytes as number, dst = n <= READ.length ? READ.subarray(0, n) : new Uint8Array(n);
 						d.read(e.off as number, dst);
 						let o = 0;
 						for (const [a, l] of e.segs as [number, number][]) { this.u8.set(dst.subarray(o, o + l), a); o += l; }
@@ -1131,7 +1139,19 @@ function hashEvent(h: Hash64, e: HostEvent): void {
 	}
 }
 export function snapshotDigest(s: Snapshot): string {
-	return new Hash64(3).num(s.version).str(s.banner).num(s.memoryBytes).bytes(new Uint8Array(s.pages.buffer, s.pages.byteOffset, s.pages.byteLength)).bytes(s.data).str(hostDigest(s.host)).hex();
+	const h = new Hash64(3).num(s.version).str(s.banner).num(s.memoryBytes).bytes(new Uint8Array(s.pages.buffer, s.pages.byteOffset, s.pages.byteLength));
+	return (s.data instanceof Uint8Array ? h.bytes(s.data) : paged(h, s.data)).str(hostDigest(s.host)).hex();
+}
+/** As h.bytes() of all of them, whole pages, 1 MiB at a time. */
+function paged(h: Hash64, d: Paged): Hash64 {
+	if (d.length % PAGE) throw new Error(`the snapshot's memory isn't whole pages: ${d.length} bytes`);
+	const part = new Uint8Array(1 << 20), words = new Int32Array(part.buffer);
+	for (let o = 0; o < d.length; o += part.length) {
+		const n = Math.min(part.length, d.length - o);
+		d.read(o, part.subarray(0, n));
+		for (let i = 0; i < n >> 2; i++) h.u32(words[i]!);
+	}
+	return h.u32(0).u32(d.length);
 }
 
 const vt = (t: number): number => { if (!Number.isSafeInteger(t)) throw new RangeError(`virtual time ${t} is not an integer below 2^53`); return t; };

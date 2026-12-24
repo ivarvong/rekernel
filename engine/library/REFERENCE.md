@@ -30,7 +30,8 @@ All machines run Linux so far, and what this page says of `run`, `exec`, the she
 | `root` | a whole arm64 root file system as an uncompressed tar archive, from `docker export`. Without it: busybox and your files |
 | `run` | a shell command to start at boot, and again after a power cut. What it prints becomes `output` events |
 | `env` | environment variables, for `run` and `exec` |
-| `disk` | `true`: an empty ext4 file system of 1 GiB at `/data`. Or the bytes of an ext4 image. Only this survives a power cut |
+| `disk` | `true`: an empty ext4 file system of 1 GiB at `/data`. Or the bytes of an ext4 image, or `{ length, id, read(offset, into) }`, which is asked for them as they are needed (`Paged`; `id` is a hash of them that you vouch for: it stands for the disk in the world's identity, and what `read` gives isn't checked against it). Only this survives a power cut |
+| `jit` | `true`: compile hot code of the programs. Loops take about half as long, and a start no less. Not in Workers. Digests are equal only between runs with the same setting |
 | `memory` | in MiB. Default 96, or more if the files need it. All files are in memory |
 | `faults` | see below |
 | `kernel` | the kernel of this machine, if it isn't that of the others |
@@ -119,7 +120,9 @@ With `watch: { profile: 10_000 }`, **`world.profile()`** answers `{ every, sampl
 |---|---|
 | `world.rewind(t, { watch })` | a new world that stands where this one stood at `t`, or shortly before, never after: a program can only be stopped where it asks the kernel for something. In a stretch of pure computing that can be milliseconds. `world.t` says where it is. This one stays. It is made by running again, from the last snapshot before `t` or from the start. What you did to the world at `t` or later hasn't happened there |
 | `world.snapshot()` | a `Snapshot`: this moment as data. `snapshot.branch({ seed, network, faults, watch })` is a world that goes on from it, and without options it does exactly what the original does, watched in the same way. If the original didn't watch calls and the branch does, the names of files that were open already are missing, `world.unseen` says so, and `rewind()` finds them |
-| `world.branch(options)` | the same in one call. `network` and a machine's `faults` take the place of all that was there: what you leave out has its default. For many branches of one moment, take one snapshot |
+| `world.branch(options)` | the same in one call. `network` and a machine's `faults` take the place of all that was there: what you leave out has its default. For many branches of one moment, take one snapshot. `into`: a world of the same machines that you are done with. It ends, and the branch takes its memory, where there is no room for two |
+| `snapshot.parts()`, `loadSnapshot({ head, memory }, spec)` | the same with the machines' memories apart, each as `{ length, id, read }`. For a store that can't have all of it in memory beside the machine, such as a Durable Object |
+| `world.disk(machine)` | the disk as it stands, as `{ length, id, read }`: to make an image of it. Good until the world goes on |
 | `snapshot.encode()`, `loadSnapshot(bytes, spec)` | as bytes, for a file or a database. The files of the machines aren't in them, so `spec` must have the same machines, written the same way: the same files and variables in the same order. Properties keep their state by name; a new one starts with its own |
 | `world.recipe()`, `replay(recipe, spec, { until, watch })` | a run as a few hundred bytes of JSON, and the same run again. `recipe.kernel` names the system and the kernel, such as `linux 11001508:1905884e450a327b`. It throws `Mismatch` if it gets to another moment or another state than the recipe says. With an earlier `until` it can only check the steps up to there |
 | `world.digest()` | a hash of everything. Equal digests, equal worlds |

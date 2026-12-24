@@ -6,11 +6,13 @@ import { Hash64, Prng, contentId } from "./util.ts";
 const BS = 4096;
 const SECTOR = 512;
 
+/** Bytes that aren't in memory: `read` fills `into` with what stands at `offset`, at once: from a file, say, or from the SQLite of a Durable Object. `id` says which bytes they are: a hash of them, or a name that no other bytes have. */
+export interface Paged { readonly length: number; readonly id: string; read(offset: number, into: Uint8Array): void }
 interface Pending { off: number; data: Uint8Array; seq: number }
 
 export interface DiskSpec {
 	/** The image. Never written; shared by every machine and fork. */
-	base: Uint8Array;
+	base: Uint8Array | Paged;
 	/** Size in bytes (default: the image's). The rest reads as zeros. */
 	size?: number;
 	readOnly?: boolean;
@@ -25,7 +27,7 @@ export interface DiskSpec {
 const blockHash = new WeakMap<Uint8Array, number>();
 
 export class Disk {
-	base: Uint8Array;
+	base: Uint8Array | Paged;
 	size: number;
 	readOnly: boolean;
 	id: string;
@@ -50,12 +52,21 @@ export class Disk {
 		this.whole = spec.whole ?? [];
 	}
 
-	static #read(map: Map<number, Uint8Array>, base: Uint8Array, off: number, dst: Uint8Array): void {
+	static #read(map: Map<number, Uint8Array>, base: Uint8Array | Paged, off: number, dst: Uint8Array): void {
 		for (let done = 0; done < dst.length;) {
 			const at = off + done, b = Math.floor(at / BS), o = at % BS, n = Math.min(BS - o, dst.length - done);
 			const blk = map.get(b);
 			if (blk) dst.set(blk.subarray(o, o + n), done);
-			else {
+			else if (!(base instanceof Uint8Array)) {
+				// As much in one go as nothing was written over.
+				let m = n;
+				while (done + m < dst.length && !map.has(b + Math.ceil((o + m) / BS))) m = Math.min(m + BS, dst.length - done);
+				const have = Math.max(0, Math.min(m, base.length - at));
+				if (have) base.read(at, dst.subarray(done, done + have));
+				dst.fill(0, done + have, done + m);
+				done += m;
+				continue;
+			} else {
 				const src = base.subarray(at, at + n);
 				dst.set(src, done);
 				if (src.length < n) dst.fill(0, done + src.length, done + n);
@@ -63,7 +74,7 @@ export class Disk {
 			done += n;
 		}
 	}
-	static #write(map: Map<number, Uint8Array>, base: Uint8Array, off: number, src: Uint8Array): void {
+	static #write(map: Map<number, Uint8Array>, base: Uint8Array | Paged, off: number, src: Uint8Array): void {
 		for (let done = 0; done < src.length;) {
 			const at = off + done, b = Math.floor(at / BS), o = at % BS, n = Math.min(BS - o, src.length - done);
 			const blk = new Uint8Array(BS);
@@ -162,8 +173,10 @@ export class Disk {
 	}
 }
 
+/** Which image it is. */
+export const idOf = (b: Uint8Array | Paged, hash: any): string => (b instanceof Uint8Array ? contentId(b, hash) : `${b.length}:${b.id}`);
 /** The disks of an image, unwritten. `hash`: the compiled wasm/hash.wasm. */
-export const disksOf = (specs: DiskSpec[] | undefined, hash: any): Disk[] => (specs ?? []).map((d) => new Disk({ ...d, id: contentId(d.base, hash) }));
+export const disksOf = (specs: DiskSpec[] | undefined, hash: any): Disk[] => (specs ?? []).map((d) => new Disk({ ...d, id: idOf(d.base, hash) }));
 
 /** A snapshot goes on with its own disks. An image with others would be ignored without a word, so it is refused. */
 export function checkDisks(took: Pick<Disk, "id" | "size" | "readOnly" | "cacheBytes">[], image: Disk[]): void {
