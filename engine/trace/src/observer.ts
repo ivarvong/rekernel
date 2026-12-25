@@ -9,8 +9,8 @@
 //   rec.finish();
 //   for (const r of rec.records()) console.log(explain(r));
 
-import { type Call, Calls, type CallStats } from "./calls.ts";
-export type { Call, CallStats } from "./calls.ts";
+import { type Call, Calls, type CallStats, type Gate } from "./calls.ts";
+export type { Attempt, Call, CallStats, Gate, Verdict } from "./calls.ts";
 
 /** What to record. The numbers are the recorder's. */
 export const CLASS = {
@@ -47,6 +47,8 @@ export interface ObserverOptions {
 	 * this many bytes of one buffer (default: all). Default: off. To know the names behind descriptors, attach from boot.
 	 */
 	calls?: boolean | { maxData?: number; onCall?: (c: Call) => void };
+	/** Decides about every call of every process before the kernel sees it. Only with `calls`. Unlike all else here, it changes the run. */
+	gate?: Gate;
 	/** Which processes: paths of their programs (as the kernel knows them, symbolic links resolved), or a function. Default: all. */
 	programs?: string[] | ((p: Process) => boolean);
 	/**
@@ -126,10 +128,10 @@ export interface ObserverHost { memory: any; /** Address of the kernel's struct 
 
 export type ProcessEvent = { what: "exec"; t: number; tgid: number; path: string; want: boolean } | { what: "exit"; t: number; tgid: number; path: string; code: number; want: boolean };
 /** What an observer knows about running programs, as plain data. `seen`: how far it had read the kernel's telemetry. `ended`: the main thread has, and the `others` go on. `dead`: all have, and a child goes on. `files`: missing if that observer didn't look at calls, and then the one that goes on doesn't know the names of files that are open. */
-export interface Known { procs: { tgid: number; path: string; comm: string; ended?: boolean; dead?: boolean; others?: number[]; early?: boolean; parent?: number; maps: { start: number; end: number; off: number; file: string; key: string }[] }[]; files: ReturnType<Calls["known"]> | undefined; /** Calls under way. */ open?: ReturnType<Calls["underWay"]>; seen?: number }
+export interface Known { procs: { tgid: number; path: string; comm: string; ended?: boolean; dead?: boolean; others?: number[]; early?: boolean; parent?: number; was?: string[]; maps: { start: number; end: number; off: number; file: string; key: string }[] }[]; files: ReturnType<Calls["known"]> | undefined; /** Calls under way. */ open?: ReturnType<Calls["underWay"]>; /** Calls that a gate has answered. */ held?: ReturnType<Calls["held"]>; seen?: number; /** Records that weren't there any more, by the kernel's count. */ dropped?: number }
 
 interface Map1 { start: number; end: number; off: number; file: string; mod: number; key: string }
-interface Proc extends Process { maps: Map1[]; space: number; version: number; want: boolean; /** The main thread has ended; */ ended?: boolean; /** these others haven't. */ others: Set<number>; /** They have, too: the number may come again. */ dead?: boolean; /** What it ended with. */ code?: number; /** It ran before the kernel said that it was made (vfork): that is still to come. */ early?: boolean; /** The process that started it. */ parent?: number }
+interface Proc extends Process { maps: Map1[]; space: number; version: number; want: boolean; /** The main thread has ended; */ ended?: boolean; /** these others haven't. */ others: Set<number>; /** They have, too: the number may come again. */ dead?: boolean; /** What it ended with. */ code?: number; /** It ran before the kernel said that it was made (vfork): that is still to come. */ early?: boolean; /** The process that started it. */ parent?: number; /** With a gate: all programs that this process has run, and those that led to it. */ was?: string[] }
 const RING = 1 << 20, REC = 48, SITE = 96, BASE = 1n << 48n;
 const text = new TextDecoder();
 
@@ -137,8 +139,9 @@ export class Observer {
 	#o: ObserverOptions;
 	#ex: any; #mem: any; #host: ObserverHost | undefined;
 	#procs = new Map<number, Proc>();
+	/** Calls of clone() whose child was seen before the kernel spoke of it. */ #made = new Set<number>();
 	#files: string[] = [""]; #mods = new Map<string, number>();
-	#spaces = 0; #loaded = -1; #seen = -1; #missed = 0;
+	#spaces = 0; #loaded = -1; #seen = -1; #missed = 0; /** Records that the kernel had no room for. */ #dropped: number | undefined;
 	#task = [-1, -1, -1, -1];
 	#chunks: Uint8Array[] = [];
 	#on: boolean;
@@ -155,10 +158,10 @@ export class Observer {
 	/** The calls of programs compiled ahead of time (engine/aot), which the emulator never sees. Their comparisons aren't seen at all. */
 	readonly native = {
 		on: (pid: number, parent: number): void => { this.#hooks!.kw_obs_task!(pid, pid, parent); },
-		enter: (pid: number, parent: number, x: number, cpu: number, icount: number, memory: (() => Uint8Array) | undefined): void => {
+		enter: (pid: number, parent: number, x: number, cpu: number, icount: number, memory: (() => Uint8Array) | undefined, put?: (at: number, b: Uint8Array) => void): void => {
 			this.#hooks!.kw_obs_task!(pid, pid, parent);
 			const c = this.#calls;
-			if (c) { c.own = memory; c.enter(x, cpu, icount); c.own = undefined; }
+			if (c) { c.own = memory; c.put = put; c.enter(x, cpu, icount); c.own = undefined; }
 		},
 		leave: (x: number, cpu: number, icount: number, memory: () => Uint8Array): void => { const c = this.#calls; if (c) { c.own = memory; c.at(x, cpu); c.leave(icount, 1); c.own = undefined; } },
 	};
@@ -169,7 +172,7 @@ export class Observer {
 		const o = this.#o, s = o.size ?? {};
 		if (!this.#ex) {
 			this.#host = h;
-			const c = o.calls === true ? {} : o.calls, calls = c && (this.#calls = new Calls(h.memory, c.maxData ?? Infinity, c.onCall ?? ((x) => void this.#kept.push(x)), h.now));
+			const c = o.calls === true ? {} : o.calls, calls = c && (this.#calls = new Calls(h.memory, c.maxData ?? Infinity, c.onCall ?? ((x) => void this.#kept.push(x)), h.now, o.gate));
 			const host = {
 				flush: (at: number, n: number) => this.#flush(new Uint8Array(this.#mem.buffer, at, n).slice()),
 				enter: (x: number, cpu: number, n: number) => calls && calls.enter(x, cpu, n),
@@ -182,6 +185,7 @@ export class Observer {
 			for (const p of o.known?.procs ?? []) this.#start({ ...p, others: new Set(p.others), maps: p.maps.map((m) => this.#map(m.start, m.end, m.off, m.file, m.key)), space: 0, version: 0, want: false });
 			if (o.known) calls && calls.know(o.known.files);
 			if (o.known?.open) calls && calls.goOn(o.known.open);
+			if (o.known?.held) calls && calls.hold(o.known.held);
 			this.#ex.config((o.classes ?? DECISIONS).reduce((n, c) => n | CLASS[c], 0), +(o.distinct ?? true), o.limit ?? 0);
 		} else throw new Error("observer: one for each machine, and a new one after a power cut");
 		const ex = this.#ex, insns = +!!(o.classes ?? DECISIONS).length, calls = this.#calls;
@@ -193,8 +197,11 @@ export class Observer {
 			// such an observer, begin with what the host hasn't taken.
 			const tail = tel ? dv.getUint32(tel + 28, true) : 0;
 			if (this.#seen < 0) this.#seen = o.known?.seen ?? tail;
-			if ((head - this.#seen) >>> 0 > RING) { this.#missed += (tail - this.#seen) >>> 0; this.#seen = tail; }
+			const dropped = tel && dv.getUint32(tel + 4, true) & 1 ? dv.getUint32(tel + 32, true) : -1, gone = (head - this.#seen) >>> 0 > RING;
+			if (gone) { this.#missed += (tail - this.#seen) >>> 0; this.#seen = tail; }
 			if (head !== this.#seen) this.#follow(dv, u8, dv.getUint32(tel + 16, true), head);
+			if (gone || dropped < 0 || dropped !== (this.#dropped ?? o.known?.dropped ?? dropped)) calls?.unsure();
+			this.#dropped = dropped;
 		});
 		return (this.#hooks = {
 			kw_obs_task: (tid: number, tgid: number, parent: number) => {
@@ -203,7 +210,16 @@ export class Observer {
 				// A thread that wasn't seen to start, before the observer came: the process isn't over.
 				if (p?.dead && tid !== tgid) p.dead = false;
 				// vfork(): the child is here before the kernel has said that there is one.
-				if (!p || p.dead) { const q = this.#procs.get(parent); if (q) { this.#start({ ...q, tgid, ended: false, dead: false, early: true, others: new Set(), code: undefined, parent: q.tgid }); calls?.child(parent, tgid, false); p = this.#procs.get(tgid); } }
+				if (!p || p.dead) {
+					const q = this.#procs.get(parent);
+					if (q) {
+						// Who made it? Usually its parent. Otherwise one of those that wait in clone().
+						const all = calls?.makers().filter((m) => !this.#made.has(m.at)) ?? [], by = all.filter((m) => m.tgid === parent), from = by.length ? by : all, one = from.length === 1 ? from[0]! : undefined, like = from.every((m) => m.tgid === from[0]!.tgid && m.flags === from[0]!.flags) ? from[0] : undefined, r = (like && this.#procs.get(like.tgid)) || q;
+						if (one) this.#made.add(one.at);
+						this.#start({ ...r, tgid, ended: false, dead: false, early: true, others: new Set(), code: undefined, parent: q.tgid, ...(o.gate ? { was: [...new Set([r, ...from.map((m) => this.#procs.get(m.tgid))].flatMap((x) => x?.was ?? []))] } : {}) });
+						calls?.child(r.tgid, tgid, !!((like?.flags ?? 0) & 0x400), !!((like?.flags ?? 0) & 0x200)); p = this.#procs.get(tgid);
+					}
+				}
 				if (!p) { this.#start({ tgid, path: "?", comm: "", maps: [this.#map(0, 2 ** 47, 0, `[process ${tgid}]`, `process ${tgid}`)], space: 0, version: 0, want: false, others: new Set() }); p = this.#procs.get(tgid); }
 				const want = this.#on && !!p?.want, on = (want ? insns : 0) | (calls ? 2 : 0), sp = p?.space ?? 0, t = this.#task;
 				calls?.task(tid, tgid, want);
@@ -229,9 +245,11 @@ export class Observer {
 			const p = ring + (at & (RING - 1)), type = dv.getUint16(p, true), len = dv.getUint16(p + 2, true) || RING - (at & (RING - 1));
 			if (type === 3) { // exec
 				const tgid = dv.getUint32(p + 16, true), path = str(p + 40, dv.getUint32(p + 20, true)), comm = str(p + 24, 16).replace(/\0.*$/s, "");
-				this.#start({ tgid, path, comm, maps: [], space: 0, version: 0, want: false, early: this.#procs.get(tgid)?.early, others: new Set(), parent: this.#procs.get(tgid)?.parent });
+				this.#start({ tgid, path, comm, maps: [], space: 0, version: 0, want: false, early: this.#procs.get(tgid)?.early, others: new Set(), parent: this.#procs.get(tgid)?.parent, was: this.#procs.get(tgid)?.was });
 				this.#calls?.exec(tgid);
 				this.#o.onProcess?.({ what: "exec", t: Number(dv.getBigUint64(p + 8, true)), tgid, path, want: this.#procs.get(tgid)!.want });
+			} else if (type === 5) { // a call that the kernel has run
+				this.#calls?.ran(dv.getUint32(p + 4, true), dv.getUint32(p + 16, true), Number(dv.getBigInt64(p + 24, true)));
 			} else if (type === 4) { // executable mapping
 				const q = this.#procs.get(dv.getUint32(p + 16, true));
 				if (q) {
@@ -244,7 +262,7 @@ export class Observer {
 				const q = this.#procs.get(dv.getUint32(p + 32, true)), child = dv.getUint32(p + 20, true), is = this.#procs.get(child);
 				if (q && child === q.tgid) q.others.add(dv.getUint32(p + 16, true));
 				if (q && child !== q.tgid && is?.early) is.early = false; // it is here, and may have started another program or ended since
-				else if (q && child !== q.tgid && (!is || is.dead)) { this.#start({ ...q, tgid: child, ended: false, dead: false, code: undefined, early: false, parent: q.tgid, others: new Set() }); this.#calls?.child(q.tgid, child, !!(dv.getUint32(p + 24, true) & 0x400)); }
+				else if (q && child !== q.tgid && (!is || is.dead)) { this.#start({ ...q, tgid: child, ended: false, dead: false, code: undefined, early: false, parent: q.tgid, others: new Set() }); this.#calls?.child(q.tgid, child, !!(dv.getUint32(p + 24, true) & 0x400), !!(dv.getUint32(p + 24, true) & 0x200)); }
 			} else if (type === 11) { // a thread ended. The main one may while others go on
 				const q = this.#procs.get(dv.getUint32(p + 16, true)), tid = dv.getUint32(p + 4, true);
 				this.#calls?.ended(tid);
@@ -265,14 +283,15 @@ export class Observer {
 		// One that has ended counts as long as a child of it runs: program(parent()) has an answer then.
 		const procs = [...live, ...[...this.#procs.values()].filter((p) => p.dead && wanted.has(p.tgid)).map((p) => ({ ...p, maps: [] }))];
 		return {
-			seen: this.#seen < 0 ? undefined : this.#seen,
-			procs: procs.map((p) => ({ tgid: p.tgid, path: p.path, comm: p.comm, ended: !!p.ended, ...(p.dead ? { dead: true } : {}), others: [...p.others], early: !!p.early, ...(p.parent === undefined ? {} : { parent: p.parent }), maps: p.maps.map(({ start, end, off, file, key }) => ({ start, end, off, file, key })) })),
-			files: this.#calls?.known(here), open: this.#calls?.underWay(),
+			seen: this.#seen < 0 ? undefined : this.#seen, ...(this.#dropped === undefined ? {} : { dropped: this.#dropped }),
+			procs: procs.map((p) => ({ tgid: p.tgid, path: p.path, comm: p.comm, ended: !!p.ended, ...(p.dead ? { dead: true } : {}), others: [...p.others], early: !!p.early, ...(p.parent === undefined ? {} : { parent: p.parent }), ...(p.was ? { was: p.was } : {}), maps: p.maps.map(({ start, end, off, file, key }) => ({ start, end, off, file, key })) })),
+			files: this.#calls?.known(here), open: this.#calls?.underWay(), ...(this.#o.gate && this.#calls ? { held: this.#calls.held() } : {}),
 		};
 	}
 	#start(p: Proc): void {
 		const w = this.#o.programs;
 		p.space = p.version = ++this.#spaces;
+		if (this.#o.gate && !p.was?.includes(p.path)) p.was = [...(p.was ?? []), p.path];
 		p.want = !w || (typeof w === "function" ? w(p) : w.includes(p.path));
 		this.#procs.set(p.tgid, p);
 		this.history.push({ tgid: p.tgid, path: p.path, space: p.space });
@@ -344,6 +363,10 @@ export class Observer {
 	*records(): Generator<Rec> { yield* this.decode(this.#chunks); }
 	/** The program that a process runs, by its path. */
 	program(tgid: number): string | undefined { return this.#procs.get(tgid)?.path; }
+	/** With a gate: that program, those that the process ran before, and those of the processes that it comes from. */
+	lineage(tgid: number): string[] { return this.#procs.get(tgid)?.was ?? []; }
+	/** What it ran before counts no more. */
+	afresh(tgid: number): void { const p = this.#procs.get(tgid); if (p?.was) p.was = [p.path]; }
 	/** What is mapped at an address of a process: which file, and where in it. Only code. */
 	where(tgid: number, address: number): Place | undefined { const m = this.#procs.get(tgid)?.maps.find((m) => address >= m.start && address < m.end); return m && m.file.startsWith("/") ? { file: m.file, offset: address - m.start + m.off } : undefined; }
 	/** Which process started this one, if that was seen. */

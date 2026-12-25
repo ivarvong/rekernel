@@ -36,7 +36,7 @@ export function seeWrites(state: Writes, e: Event): void {
 		for (const o of [s.paths, s.opened, s.fds]) for (const k of Object.keys(o)) if (k.startsWith(m)) delete o[k];
 		return;
 	}
-	if (e.type !== "call") return;
+	if (e.type !== "call" || (e.rule !== undefined && !e.error)) return; // a rule told the program that it had worked, and nothing was written or flushed
 	const fd = (n: bigint | number | undefined): string => `${m}${e.pid} ${BigInt(n ?? 0) & 0xffffffffn}`;
 	const at = (name: string): number => (s.paths[m + name] ??= (s.files[s.next] = { writes: [], renamed: null }, s.next++));
 	// A descriptor that the process inherited isn't known by its number, but by the name it was opened with.

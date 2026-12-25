@@ -24,6 +24,21 @@ A run that passes says something about what was tried and seen, and nothing abou
 - A profile counts instructions of programs, and not time. The kernel's work and waiting aren't in it. For programs that switch stacks by themselves, other than those of Go, the callers can be wrong, and after a `longjmp()` or an exception they sometimes are.
 - `world.events` keeps the newest 100,000. Properties and `on()` see all.
 
+**Rules for system calls**
+- They are a tool for tests, and not a sandbox. rekernel's own init runs without rules, and root in the guest can change it. We know the ways round that follow. There may be more: our two rounds of attacks found nine each.
+- A rule is about a call, and not about what a program achieves with it. Deny groups, or allow a list and deny the rest. `CALLS.around` has the calls that do the work of others. One of them is `io_submit`: it reads, writes and flushes files, and shows no file name to a rule. So next to a rule about `CALLS.sync` put `{ call: CALLS.around, error: "ENOSYS" }`. A write to a file opened with `O_DSYNC`, or with `RWF_DSYNC`, flushes too. Our Linux has no `io_uring`.
+- **Files go by name.** These give a file another name: a link, `/proc/self/root`, `/proc/self/cwd` and `/proc/self/fd/N`, a mount, `chroot`, and a folder above it that is renamed. A rule about `/box/**` instead of `/box/secret` also stops the mount, the `chroot` and the renaming. The disk can be read as `/dev/wda`.
+- A descriptor that came over a socket, from `open_tree`, `open_by_handle_at` or `pidfd_getfd`, or with an event of `fanotify`, has no name here, and what is opened relative to it neither. `world.unseen` counts those. Threads of one process that have a current folder or descriptors of their own (`unshare`) are taken for one. If two threads make a child at the same moment and wait for it (`vfork`), each with other flags, it isn't known which child shares the folder or the descriptors with its parent.
+- **Programs go by name too,** as seen from the program's own root. A copy, a hard link, a renamed file, a bind mount and a program in memory (`memfd`) are other programs. `children: true` holds for whatever a program starts, but not for what the kernel starts, such as the program in `core_pattern`.
+- `ENOENT` for `/bin/sh` doesn't stop a script that begins with `#!/bin/sh`: the kernel opens that by itself, as it does the loader of shared libraries.
+- `address` knows IPv4. `0.0.0.0` is the machine itself for Linux. A connected socket sends without naming an address, a raw socket (`SOCK_RAW`) writes the port into its data, where no rule looks, and a packet socket (`AF_PACKET`) sends whole frames. `{ call: "socket", args: [, { mask: 15, is: 3 }], error: "EPERM" }` refuses the first kind, and `args: [17]` the second.
+- **What a call points to is looked at just before the kernel reads it.** These can change it in between: a debugger in the guest (`ptrace`); a seccomp filter of the program that has another thread decide, which `{ call: "seccomp", args: [, { mask: 8, not: 0 }], error: "EINVAL" }` refuses; and another thread, for the later messages of a `sendmmsg`, the options and the folder of `mount` and the first name of `move_mount`. A filter that answers a call by itself is no way round: a call has only opened, closed or moved something if the kernel has run it.
+- `setRules()` doesn't end a call that already waits. If a signal, a snapshot or a branch interrupts it, the new rules decide when it is made again.
+- With a rule about files or addresses, the kernel first brings in what a call points to. So a call with two mistakes can say `EFAULT` where it said another error before, such as `EINVAL`. Calls that work don't change.
+- A program can tell that it isn't the kernel that answers: a debugger, `/proc/PID/syscall` and a seccomp filter of its own see the number -1.
+- A program that goes back to the same call from within a signal handler has it counted once, for `skip` and `times`.
+- `clock_gettime` can be faked, and the processor's counter register can't.
+
 **Search**
 - `explore` tries seeds one after the other. It doesn't learn from them, and rare bugs need many.
 - Interruptions come at random instructions, more often and longer than on a real computer. A failure is something that can happen; how often it happens here doesn't tell how often it will in production.

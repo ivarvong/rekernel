@@ -2,7 +2,7 @@
 
 What `rekernel` exports, and how it behaves. The types in the package have every field, in the editor: `World`, `Event`, `EventOf<"call">`, `Report` and so on. Times are virtual: nanoseconds as a number, or a text such as `"250us"`, `"5ms"`, `"2h"`.
 
-- [boot and the machines](#boot) · [running](#running) · [events](#events) · [profiles](#profiles) · [changing conditions](#changing-conditions) · [moments](#moments) · [properties](#properties) · [scenarios and explore](#scenarios) · [the command](#the-command) · [errors](#errors) · [Durable Objects](#durable-objects)
+- [boot and the machines](#boot) · [running](#running) · [events](#events) · [profiles](#profiles) · [changing conditions](#changing-conditions) · [rules for system calls](#rules-for-system-calls) · [moments](#moments) · [properties](#properties) · [scenarios and explore](#scenarios) · [the command](#the-command) · [errors](#errors) · [Durable Objects](#durable-objects)
 
 ## boot
 
@@ -34,6 +34,7 @@ All machines run Linux so far, and what this page says of `run`, `exec`, the she
 | `jit` | `true`: compile hot code of the programs. Loops take about half as long, and a start no less. Not in Workers. Digests are equal only between runs with the same setting |
 | `memory` | in MiB. Default 96, or more if the files need it. All files are in memory |
 | `faults` | see below |
+| `rules` | what its programs may ask the kernel for, and what they are told instead: [below](#rules-for-system-calls) |
 | `kernel` | the kernel of this machine, if it isn't that of the others |
 
 A setting that doesn't exist is an error. So is one that can't do anything: the network of a single machine, or faults of a disk that isn't there.
@@ -80,7 +81,7 @@ The name of a machine is its host name. The others reach it by that name. There 
 
 | `type` | |
 |---|---|
-| `call` | a system call that has ended. `name`, `program` (the file: `/usr/bin/redis-server` can show as `redis-check-rdb`, if it is a link to that), `pid`, `tid`, `began`, `args` (the registers, as bigints: `e.args[0] === 3n`), `ret` (a number, negative for an error, and missing for a call that never returns, such as `exit_group`), `error` (`"ENOENT"`), `file` (of its first descriptor or path, by the name it was opened with, even if it was renamed since) and `files` (for `accept` and `socket` also the new one), `paths`, `given` and `got` (the bytes that went in and out), `address` (`"10.0.0.1:8080"`, of a connect, bind, accept, sendto or recvfrom), `cut` (bytes that are missing there), `noData` (it moved data that isn't here) |
+| `call` | a system call that has ended. `name`, `program` (the file: `/usr/bin/redis-server` can show as `redis-check-rdb`, if it is a link to that), `pid`, `tid`, `began`, `args` (the registers, as bigints: `e.args[0] === 3n`), `ret` (a number, negative for an error, and missing for a call that never returns, such as `exit_group`), `error` (`"ENOENT"`), `file` (of its first descriptor or path, by the name it was opened with, even if it was renamed since) and `files` (for `accept` and `socket` also the new one), `paths`, `given` and `got` (the bytes that went in and out), `address` (`"10.0.0.1:8080"`, of a connect, bind, accept, sendto or recvfrom), `cut` (bytes that are missing there), `noData` (it moved data that isn't here), `rule` (the kernel never saw the call: this rule answered) |
 | `start`, `exit` | a program: `program`, `pid`, `parent` (the process that started it), `argv`, `env`; `code`, `signal`. If a signal ended it, `code` is 128 + signal |
 | `output` | a line that `run` printed, or anything else on the console: `text`. What has no newline at its end waits for one. What a command of `exec` prints is in its answer, and not here, also if it goes on in the background |
 | `disk` | a request, when it is submitted and when it is done: `state`, `op`, `offset`, `bytes`, `data`, `error`, `inCache` (writes in the disk's own cache, which a power cut could lose from now on) |
@@ -114,13 +115,52 @@ With `watch: { profile: 10_000 }`, **`world.profile()`** answers `{ every, sampl
 | `world.partition(a, b, { oneWay })`, `world.heal()` | cut the network between machines or groups, and mend it |
 | `world.reseed(seed)` | new luck from here on: interruptions, network, disk, `random()`. `/dev/urandom` keeps its state. What programs have drawn before stays as well |
 
+## Rules for system calls
+
+A rule says which calls it is about, and what the program is told instead. It is looked at outside of the machine, before the kernel sees the call. The program and its kernel stay as they are.
+
+```ts
+rules: [
+	{ program: "/bin/app", children: true, call: CALLS.network, error: "EPERM" },   // no network, for the app and all that it starts
+	{ file: "/etc/app.conf", error: "ENOENT" },                                     // that file doesn't exist, whichever call asks
+	{ name: "bad disk", call: CALLS.sync, file: "/data/**", chance: 0.01, error: "EIO" },
+	{ call: "clock_gettime", args: [0], data: new Uint8Array(16) },                 // it is 1970
+]
+```
+
+The first rule whose conditions all hold decides. A call that no rule is about goes to the kernel.
+
+| Condition | |
+|---|---|
+| `program`, `children` | the program's path, as in `watch.programs`. With `children: true` also all that it starts, whatever it turns into. Without `program`: all programs. A script is an error here: the program is the one after its `#!` |
+| `call` | names, such as `"openat"`, or `"call_123"`. All that arm64 Linux 7.3 has are known. `CALLS` has groups: `network`, `sync`, `exec`, `fork` and `around`, which are ways to do things without the usual calls. `io_submit` can flush too, so refuse `CALLS.around` when you test a bad disk |
+| `file` | the name that a program uses for a file, or opened it with: absolute, with `.` and `..` resolved, **links not followed**. `*` stands for a part of a name, `**` for any path. If a call has two files, one is enough. An `allow` needs all to fit |
+| `address` | an IPv4 address that the call names: `"10.0.0.1:80"`, `"10.0.0.1:*"`, `"*:53"`, or `"*"` for whatever address there is |
+| `args` | by position, `[, 2]` is about the second: a number, or `{ mask, is, not, from, to }`. Flags usually have more bits than you think of, so use `mask`. A number of 32 bits is compared with the lower half too, as the kernel does |
+| `skip`, `times`, `chance` | let the first so many pass, answer only so many, or with this probability, by the seed. A call that a rule lets pass this way goes on to the next rule |
+
+| Answer | |
+|---|---|
+| `allow: true` | to the kernel, whatever the later rules say. With a last rule that has no conditions, `{ error: "EPERM" }`, that makes a list of what is allowed |
+| `error: "EIO"` | it fails |
+| `returns: 0` | it returns this, and nothing has happened: `{ call: CALLS.sync, returns: 0 }` is a disk that lies. `unflushed()` still counts the writes |
+| `data` | a text or bytes for the call's buffer, and their length as the result. For calls that answer in one buffer: `read`, `recvfrom`, `getrandom`, `clock_gettime`, `uname` and others. A structure is filled up with zeros, and left alone if the program gave no address for it. `read` gives the same again each time: add `times: 1`, and a second rule with `returns: 0` for the end of the file. Programs also read with `readv`, `mmap` and `sendfile` |
+| `end: 77` | the process ends with this exit code. No handler runs, what it hasn't written yet is lost, and its children go on |
+
+`exit`, `exit_group`, `rt_sigreturn` and `restart_syscall` can't have a rule, so that a program can always end and come back from a signal.
+
+- An event that a rule answered has its name in `rule`. **`world.rules(machine)`** says how often each held when no rule before it had decided (`seen`), and how often it decided (`applied`). One that was never applied has tested nothing.
+- **`world.setRules(machine, rules)`** and `branch({ rules: { server: [...] } })` replace the rules from there on, and the counts start anew. A call that already waits isn't ended. The machine must have been booted with `rules`, if only with an empty list. That changes nothing in a run.
+- Rules and their counts are a part of the world: of `digest()`, snapshots and recipes. Runs without rules are what they were.
+- **This isn't a sandbox.** [What a rule doesn't catch](LIMITS.md) is a list of its own.
+
 ## Moments
 
 | | |
 |---|---|
 | `world.rewind(t, { watch })` | a new world that stands where this one stood at `t`, or shortly before, never after: a program can only be stopped where it asks the kernel for something. In a stretch of pure computing that can be milliseconds. `world.t` says where it is. This one stays. It is made by running again, from the last snapshot before `t` or from the start. What you did to the world at `t` or later hasn't happened there |
-| `world.snapshot()` | a `Snapshot`: this moment as data. `snapshot.branch({ seed, network, faults, watch })` is a world that goes on from it, and without options it does exactly what the original does, watched in the same way. If the original didn't watch calls and the branch does, the names of files that were open already are missing, `world.unseen` says so, and `rewind()` finds them |
-| `world.branch(options)` | the same in one call. `network` and a machine's `faults` take the place of all that was there: what you leave out has its default. For many branches of one moment, take one snapshot. `into`: a world of the same machines that you are done with. It ends, and the branch takes its memory, where there is no room for two. In a Durable Object, give it only a world that the same object ran: `workerd` keeps one that another object ends |
+| `world.snapshot()` | a `Snapshot`: this moment as data. `snapshot.branch({ seed, network, faults, watch })` is a world that goes on from it, and without options it does exactly what the original does, watched in the same way. `rules` are those of [above](#rules-for-system-calls). If the original didn't watch calls and the branch does, the names of files that were open already are missing, `world.unseen` says so, and `rewind()` finds them |
+| `world.branch(options)` | the same in one call. `network` and a machine's `faults` and `rules` take the place of all that was there: what you leave out has its default. For many branches of one moment, take one snapshot. `into`: a world of the same machines that you are done with. It ends, and the branch takes its memory, where there is no room for two. In a Durable Object, give it only a world that the same object ran: `workerd` keeps one that another object ends |
 | `snapshot.parts()`, `loadSnapshot({ head, memory }, spec)` | the same with the machines' memories apart, each as `{ length, id, read }`. For a store that can't have all of it in memory beside the machine, such as a Durable Object |
 | `world.disk(machine)` | the disk as it stands, as `{ length, id, read }`: to make an image of it. Good until the world goes on |
 | `snapshot.encode()`, `loadSnapshot(bytes, spec)` | as bytes, for a file or a database. The files of the machines aren't in them, so `spec` must have the same machines, written the same way: the same files and variables in the same order. Properties keep their state by name; a new one starts with its own |

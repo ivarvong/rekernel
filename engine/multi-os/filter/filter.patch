@@ -1,0 +1,108 @@
+--- a/src/cpu.rs
++++ b/src/cpu.rs
+@@ -4,6 +4,8 @@
+ use crate::devices::Devices;
+ #[path = "fast.rs"]
+ mod fast;
++#[path = "filter.rs"]
++pub mod filter;
+ use crate::watch::Watch;
+ 
+ pub const RAM: u64 = 0x4000_0000;
+@@ -57,6 +59,7 @@
+     pub reads: u64,
+     pub watch: Watch,
+     pub plain: bool, // use the plain loop, to compare
++    pub filter: filter::Filter, // system calls that wait for the host, filter.rs
+     pub branches: u64, // hash of the path taken, for finding where two runs part
+ }
+ 
+@@ -90,7 +93,7 @@
+     pub fn new(ram: usize, dev: Devices) -> Cpu {
+         Cpu { x: [0; 32], sp: [0; 2], pc: RAM, el: 1, spsel: 1, n: false, z: false, c: false, v: false, daif: 0xf, q: [0; 32], fpcr: 0, fpsr: 0,
+             excl: None, sys: Sys::default(), tlb: vec![[Tlb { tag: u64::MAX, off: 0 }; TLB]; 6], gen: [0; 2], spaces: Spaces { low: [(NOBODY, 0, 0); 16], high: [(NOBODY, 0, 0); 16], turn: 0, last: 0, blocks: [0; 64], giant: false, high_asid: false }, ram: vec![0; ram], dev,
+-            icount: 0, skipped: 0, deadline: 0, pending: false, code: 0, code_off: 0, code_len: 0, decoded: Default::default(), wfi: false, il: false, ss: false, stepped: 0, careful: false, odd: vec![], stop: None, plant_clock: u64::MAX, reads: 0, watch: Watch::default(), plain: false, branches: 0 }
++            icount: 0, skipped: 0, deadline: 0, pending: false, code: 0, code_off: 0, code_len: 0, decoded: Default::default(), wfi: false, il: false, ss: false, stepped: 0, careful: false, odd: vec![], stop: None, plant_clock: u64::MAX, reads: 0, watch: Watch::default(), plain: false, filter: Default::default(), branches: 0 }
+     }
+     #[inline(always)] pub fn vtime(&self) -> u64 { self.icount + self.skipped }
+ 
+@@ -268,7 +271,8 @@
+         self.el = 1; self.spsel = 1; self.daif = 0xf; self.code_len = 0;
+         self.excl = None;
+     }
+-    fn trap(&mut self, t: Trap) {
++    fn trap(&mut self, t: Trap) { if t.ec == 0x15 && self.el == 0 && self.stops(t.iss) { return; } self.take(t) }
++    fn take(&mut self, t: Trap) {
+         self.sys.esr = (t.ec << 26 | 1 << 25 | t.iss) as u64;
+         if let Some(f) = t.far { self.sys.far = f; }
+         if self.sys.vbar == 0 { self.halt(format!("exception with no vectors: ec {:x} iss {:x} pc {:x} far {:x}", t.ec, t.iss, self.pc, self.sys.far)); return; }
+@@ -409,7 +413,7 @@
+     /// Runs until virtual time `until`, or until the machine stops.
+     pub fn run(&mut self, until: u64) { self.go(until); self.deadline = 0; }
+     fn go(&mut self, until: u64) {
+-        while self.stop.is_none() {
++        while self.stop.is_none() && self.filter.waits.is_none() {
+             let t = self.vtime();
+             if t >= until { return; }
+             if self.icount >= self.deadline {
+--- a/src/filter.rs
++++ b/src/filter.rs
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: MIT
++//! System calls that wait for the host. A program's SVC stops the machine before the kernel hears of it. The host reads
++//! registers and memory, and then lets it go on (`release`) or answers in the kernel's place (`answer`).
++use super::*;
++
++#[derive(Default)]
++pub struct Filter { pub on: bool, pub at: [u64; 16], pub waits: Option<u32> } // a bit for each number, the last one for all numbers from 1023 on; the SVC's own number while one waits
++
++impl Cpu {
++    #[inline(always)]
++    pub(super) fn stops(&mut self, iss: u32) -> bool {
++        if !self.filter.on { return false; } let nr = (self.x[8] as u32).min(1023) as usize; // both kernels look at 32 bits
++        if self.filter.at[nr >> 6] >> (nr & 63) & 1 == 0 { return false; } self.filter.waits = Some(iss); self.deadline = 0; true
++    }
++    /// The call goes to the kernel, with the registers as they are now.
++    pub fn release(&mut self) { if let Some(iss) = self.filter.waits.take() { self.take(Trap { ec: 0x15, iss, far: None }); } }
++    /// The program goes on after its call, and no exception was taken. `how`: 0 sets x0 alone, as Linux does; 1 sets x0 and x1 and clears the carry flag, FreeBSD's success; 2 sets x0 and the carry flag, its failure.
++    pub fn answer(&mut self, x0: u64, x1: u64, how: u32) {
++        if self.filter.waits.take().is_none() { return; }
++        self.x[0] = x0; if how == 1 { self.x[1] = x1; } if how != 0 { self.c = how == 2; }
++        self.pc = self.pc.wrapping_add(4); self.excl = None; if self.stepping() { self.stepped = 1 << 24; }
++    }
++    /// Is this address there for the program? If not, the program gets the page fault that touching it gives, and makes the call again when the kernel has brought the page.
++    pub fn reach(&mut self, va: u64, write: bool) -> bool {
++        let acc = if write { Acc::W } else { Acc::R }; let Err(code) = self.walk(va, acc, 0) else { return true };
++        if self.filter.waits.take().is_some() { let t = self.fault(acc, 0, va, code); self.take(t); } false
++    }
++    /// Writes into the program's memory, all or nothing: only where the program could write now.
++    pub fn poke(&mut self, va: u64, b: &[u8]) -> bool {
++        let mut parts = vec![]; let mut k = 0;
++        while k < b.len() { let a = va.wrapping_add(k as u64); let n = (4096 - (a & 4095) as usize).min(b.len() - k); let Some(o) = self.walk(a, Acc::W, 0).ok().and_then(|pa| self.phys::<8>(pa & !7).map(|o| o + (pa & 7) as usize)) else { return false }; parts.push((o, k, n)); k += n; }
++        for (o, k, n) in parts { self.code_written(o >> 12); self.ram[o..o + n].copy_from_slice(&b[k..k + n]); } true
++    }
++}
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -22,7 +22,20 @@
+     #[allow(static_mut_refs)] fn m() -> &'static mut Cpu { unsafe { M.as_mut().unwrap() } }
+     #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn input_buffer(which: usize, len: usize) -> *mut u8 { unsafe { IN[which] = vec![0; len]; IN[which].as_mut_ptr() } }
+     #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn boot(ram: usize, seed: u64) { unsafe { let d = std::mem::take(&mut IN[2]); M = Some(machine(ram, &IN[0], &IN[1], d, &IN[3], &IN[4], seed)); IN[0] = vec![]; IN[1] = vec![]; IN[4] = vec![]; } }
+-    #[no_mangle] pub extern "C" fn run(until: u64) -> u32 { m().run(until); m().stop.is_some() as u32 }
++    #[no_mangle] pub extern "C" fn run(until: u64) -> u32 { m().run(until); if m().filter.waits.is_some() { 2 } else { m().stop.is_some() as u32 } }
++    /// A filter for system calls, filter.rs. While it is on, run() ends with 2 when a program makes one of the calls that stop_at names, and goes on only after release(), answer() or reach().
++    #[no_mangle] pub extern "C" fn filter(on: u32) { m().filter.on = on != 0; }
++    /// 1023 stands for all numbers from there on.
++    #[no_mangle] pub extern "C" fn stop_at(nr: usize, on: u32) { let at = &mut m().filter.at[nr.min(1023) >> 6]; let bit = 1u64 << (nr.min(1023) & 63); if on != 0 { *at |= bit } else { *at &= !bit } }
++    /// The number in the SVC instruction itself, or -1 if no call waits.
++    #[no_mangle] pub extern "C" fn waits() -> i32 { m().filter.waits.map_or(-1, |i| i as i32) }
++    #[no_mangle] pub extern "C" fn release() { m().release() }
++    #[no_mangle] pub extern "C" fn answer(x0: u64, x1: u64, how: u32) { m().answer(x0, x1, how) }
++    #[no_mangle] pub extern "C" fn set_reg(i: usize, v: u64) { m().x[i % 31] = v; }
++    #[no_mangle] pub extern "C" fn reach(va: u64, write: u32) -> u32 { m().reach(va, write != 0) as u32 }
++    static mut POKE: Vec<u8> = vec![];
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn poke_buffer(n: usize) -> *mut u8 { unsafe { POKE = vec![0; n]; POKE.as_mut_ptr() } }
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn poke(va: u64) -> u32 { unsafe { m().poke(va, &POKE) as u32 } }
+     #[no_mangle] pub extern "C" fn vtime() -> u64 { m().vtime() }
+     #[no_mangle] pub extern "C" fn icount() -> u64 { m().icount }
+     #[no_mangle] pub extern "C" fn path() -> u64 { m().branches }

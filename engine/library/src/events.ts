@@ -40,6 +40,8 @@ export interface CallEvent extends Base {
 	cut: number;
 	/** The call may have moved data that isn't here: sendfile, splice, most ioctls and a few others. */
 	noData: boolean;
+	/** The kernel never saw it: this rule of the machine's `rules` answered. */
+	rule?: string;
 }
 /** A call that hasn't ended: what a program waits for. */
 export type Waiting = Pick<CallEvent, "machine" | "name" | "program" | "pid" | "tid" | "began" | "args" | "file" | "address" | "files" | "paths" | "given">;
@@ -106,7 +108,9 @@ export function moved(e: CallEvent): Uint8Array[] {
 	return out;
 }
 
-const ERR: Record<number, string> = Object.fromEntries(`1 EPERM 2 ENOENT 3 ESRCH 4 EINTR 5 EIO 6 ENXIO 7 E2BIG 8 ENOEXEC 9 EBADF 10 ECHILD 11 EAGAIN 12 ENOMEM 13 EACCES 14 EFAULT 16 EBUSY 17 EEXIST 18 EXDEV 19 ENODEV 20 ENOTDIR 21 EISDIR 22 EINVAL 23 ENFILE 24 EMFILE 25 ENOTTY 26 ETXTBSY 27 EFBIG 28 ENOSPC 29 ESPIPE 30 EROFS 31 EMLINK 32 EPIPE 33 EDOM 34 ERANGE 35 EDEADLK 36 ENAMETOOLONG 38 ENOSYS 39 ENOTEMPTY 40 ELOOP 61 ENODATA 71 EPROTO 75 EOVERFLOW 88 ENOTSOCK 90 EMSGSIZE 92 ENOPROTOOPT 95 EOPNOTSUPP 97 EAFNOSUPPORT 98 EADDRINUSE 99 EADDRNOTAVAIL 100 ENETDOWN 101 ENETUNREACH 103 ECONNABORTED 104 ECONNRESET 105 ENOBUFS 106 EISCONN 107 ENOTCONN 110 ETIMEDOUT 111 ECONNREFUSED 113 EHOSTUNREACH 114 EALREADY 115 EINPROGRESS`.split(" ").reduce<[number, string][]>((l, x, i, a) => (i % 2 ? [...l, [Number(a[i - 1]), x]] : l), []));
+const ERR: Record<number, string> = Object.fromEntries(`1 EPERM 2 ENOENT 3 ESRCH 4 EINTR 5 EIO 6 ENXIO 7 E2BIG 8 ENOEXEC 9 EBADF 10 ECHILD 11 EAGAIN 12 ENOMEM 13 EACCES 14 EFAULT 16 EBUSY 17 EEXIST 18 EXDEV 19 ENODEV 20 ENOTDIR 21 EISDIR 22 EINVAL 23 ENFILE 24 EMFILE 25 ENOTTY 26 ETXTBSY 27 EFBIG 28 ENOSPC 29 ESPIPE 30 EROFS 31 EMLINK 32 EPIPE 33 EDOM 34 ERANGE 35 EDEADLK 36 ENAMETOOLONG 38 ENOSYS 39 ENOTEMPTY 40 ELOOP 61 ENODATA 71 EPROTO 75 EOVERFLOW 88 ENOTSOCK 90 EMSGSIZE 92 ENOPROTOOPT 95 EOPNOTSUPP 97 EAFNOSUPPORT 98 EADDRINUSE 99 EADDRNOTAVAIL 100 ENETDOWN 101 ENETUNREACH 103 ECONNABORTED 104 ECONNRESET 105 ENOBUFS 106 EISCONN 107 ENOTCONN 43 EIDRM 74 EBADMSG 84 EILSEQ 87 EUSERS 89 EDESTADDRREQ 91 EPROTOTYPE 93 EPROTONOSUPPORT 102 ENETRESET 108 ESHUTDOWN 112 EHOSTDOWN 116 ESTALE 122 EDQUOT 125 ECANCELED 110 ETIMEDOUT 111 ECONNREFUSED 113 EHOSTUNREACH 114 EALREADY 115 EINPROGRESS`.split(" ").reduce<[number, string][]>((l, x, i, a) => (i % 2 ? [...l, [Number(a[i - 1]), x]] : l), []));
+/** The number of an error, by its name. */
+export const number = (error: string): number | undefined => { const k = Object.keys(ERR).find((k) => ERR[Number(k)] === error); return k === undefined ? undefined : Number(k); };
 export const errno = (ret: number | undefined): string | undefined => (ret !== undefined && ret < 0 && ret >= -4095 ? (ERR[-ret] ?? `errno ${-ret}`) : undefined);
 
 /** A socket's address as the kernel has it, if it is one of IPv4. */
@@ -128,7 +132,7 @@ const base = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 export function explain(e: Event): string {
 	const say = (): string => {
 		switch (e.type) {
-			case "call": return `${base(e.program)}[${e.tid}] ${e.name}(${futex(e)}${[...e.files.filter((f) => f !== undefined), ...(e.address ? [e.address] : [])].join(", ")}${(e.files.some((f) => f) || e.address) && e.given.length && !(e.address && e.name !== "sendto") ? ", " : ""}${(e.address && e.name !== "sendto" ? [] : e.given).filter((g) => g.length).slice(0, 2).map(quote).join(", ")})${e.ret === undefined ? "" : ` = ${e.error ?? e.ret}`}${e.got.some((g) => g.length) ? ` ${e.got.filter((g) => g.length).slice(0, 2).map(quote).join(", ")}` : ""}${e.t - e.began > 1000 ? `  took ${show(e.t - e.began)}` : ""}`;
+			case "call": return `${base(e.program)}[${e.tid}] ${e.name}(${futex(e)}${[...e.files.filter((f) => f !== undefined), ...(e.address ? [e.address] : [])].join(", ")}${(e.files.some((f) => f) || e.address) && e.given.length && !(e.address && e.name !== "sendto") ? ", " : ""}${(e.address && e.name !== "sendto" ? [] : e.given).filter((g) => g.length).slice(0, 2).map(quote).join(", ")})${e.ret === undefined ? "" : ` = ${e.error ?? e.ret}`}${e.got.some((g) => g.length) ? ` ${e.got.filter((g) => g.length).slice(0, 2).map(quote).join(", ")}` : ""}${e.t - e.began > 1000 ? `  took ${show(e.t - e.began)}` : ""}${e.rule === undefined ? "" : `  (${e.rule})`}`;
 			case "start": return `${e.program}[${e.pid}] started${e.parent ? ` by ${e.parent}` : ""}${e.argv ? `: ${e.argv.join(" ")}` : ""}`;
 			case "exit": return `${e.program}[${e.pid}] ended, ${e.signal ? `signal ${e.signal}` : `code ${e.code}`}`;
 			case "output": return `| ${e.text}`;
@@ -146,7 +150,7 @@ export function explain(e: Event): string {
 /** For `stop` and waitFor(): a program printed a line that matches. An "output" event is always one whole line, however it was written. */
 export const printed = (what: string | RegExp, machine?: string): ((e: Event) => e is OutputEvent) =>
 	Object.defineProperty((e: Event): e is OutputEvent => e.type === "output" && (machine === undefined || e.machine === machine) && (typeof what === "string" ? e.text === what : what.test(e.text)), "name", { value: `printed(${typeof what === "string" ? JSON.stringify(what) : what}${machine === undefined ? "" : `, ${JSON.stringify(machine)}`})` });
-/** What a call sent into a socket (write, writev, sendto, sendmsg and sendmmsg's like), if that is what the event is. */
-export const sent = (e: Event): { socket: string; text: string } | undefined => (e.type === "call" && !e.error && e.file?.startsWith("[socket") && /^(p?writev?(64|2)?|sendto|sendmsg)$/.test(e.name) ? { socket: `${e.machine} ${e.file}`, text: text(moved(e)) } : undefined);
+/** What a call sent into a socket, if a rule didn't stop it (write, writev, sendto, sendmsg and sendmmsg's like), if that is what the event is. */
+export const sent = (e: Event): { socket: string; text: string } | undefined => (e.type === "call" && !e.error && e.rule === undefined && e.file?.startsWith("[socket") && /^(p?writev?(64|2)?|sendto|sendmsg)$/.test(e.name) ? { socket: `${e.machine} ${e.file}`, text: text(moved(e)) } : undefined);
 /** What a call took from a socket. */
 export const received = (e: Event): { socket: string; text: string } | undefined => (e.type === "call" && !e.error && e.file?.startsWith("[socket") && /^(p?readv?(64|2)?|recvfrom|recvmsg)$/.test(e.name) ? { socket: `${e.machine} ${e.file}`, text: text(moved(e)) } : undefined);

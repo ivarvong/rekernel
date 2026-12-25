@@ -1,0 +1,72 @@
+== off
+ok  linux: with the filter off, the machine ends as the released one: {"ram":"85b978e4e2fcb4b2","disk":"e3b0c44298fc1c14","instructions":316545583,"path":"f47af611a9a03023","time":321897517,"console":"13da2d0b167aa304"}
+ok  linux: and also when every call since power on stops and is let go: 1507 calls
+ok  freebsd: with the filter off, the machine ends as the released one: {"ram":"854d51022ec5cd5b","disk":"7cfe44738c79982e","instructions":301813296,"path":"209f74706d5fb0a7","time":316465613,"console":"84bf99c95ed12552"}
+ok  freebsd: and also when every call since power on stops and is let go: 1363 calls
+== sweep
+ok  linux: the kernel's own table has 326 calls, and names for all
+ok  linux: each of 326 calls denied, x0 to x30 and the flags compared: number in x8: 1030 of 1030 denied | exit 0
+ok  linux: each of 326 calls faked, x0 to x30 and the flags compared: number in x8: 1030 of 1030 faked | exit 0
+ok  freebsd: the kernel's own table has 429 calls, and names for all
+ok  freebsd: each of 429 calls denied, x0 to x30 and the flags compared: number in x8: 1028 of 1028 denied | by syscall(): 1028 of 1028 denied | by __syscall(): 1028 of 1028 denied | exit 0
+ok  freebsd: each of 429 calls faked, x0 to x30 and the flags compared: number in x8: 1028 of 1028 faked | by syscall(): 1028 of 1028 faked | by __syscall(): 1028 of 1028 faked | exit 0
+== see
+ok  linux: the kernel's tracepoint sees the calls that we let go, all of them, and none that we answered: kernel 115, host 115, answered 502
+ok  freebsd: the kernel counts the calls that we let go, all of them, and none that we answered: kernel 831,948, host 831,948, answered 503, all 1534
+== start
+ok  linux: the first call of a program, of a forked and a vforked child: program -5 child -5 vfork child -5 | program -5 child -5 vfork child -5 | exit 0
+ok  linux: a call that the kernel makes again after a signal comes by us each time: read said -5 after signals: 3 | exit 0
+ok  linux: a refused exit comes back to the program: exit said -1 | Trace/breakpoint trap | 133 | exit 0
+ok  linux: the program ends at its call: 42 | exit 0
+ok  linux: a refused return from a signal handler (care: the program is lost): before0 (still running, at the same call again and again), 39031 calls
+ok  linux: DIFFERS, a debugger that steps over an answered call gets one stop less than for a real one, where Linux adds one of its own: steps 271 refused 20 | exit 0; without the rule: steps 291 refused 0 | exit 0
+ok  linux: `svc 1` is a call like any other: svc 1 said -5 | 0 | exit 0
+ok  freebsd: the first call of a program, of a forked and a vforked child: program -5 child -5 vfork child -5 | program -5 child -5 vfork child -5 | exit 0
+ok  freebsd: a call that the kernel makes again after a signal comes by us each time: read said -5 after signals: 3 | exit 0
+ok  freebsd: a refused exit comes back to the program: exit said -1 | pid 26 (probe), jid 0, uid 0: exited on signal 5 (core dumped) | Trace/BPT trap (core dumped) | 133 | exit 0
+ok  freebsd: the program ends at its call: 42 | exit 0
+ok  freebsd: a refused return from a signal handler (care: the program is lost): before0 | 1 | exit 0, 1 calls
+ok  freebsd: a debugger steps over an answered call as over a real one: steps 311 refused 20 | exit 0; without the rule: steps 311 refused 0 | exit 0
+ok  freebsd: `svc 1` is no call for this kernel, and stays an illegal instruction: pid 26 (probe), jid 0, uid 0: exited on signal 4 (core dumped) | Illegal instruction (core dumped) | 132 | exit 0
+== files
+ok  linux: cat is told that a file isn't there, and others are: cat: can't open '/data/secret': No such file or directory | 0 | 79 | there | exit 0
+ok  linux: sqlite3 hears of a failed fsync: Error in 2nd command line argument: disk I/O error | 1 | exit 0; without the rule: 0 | exit 0
+ok  linux: Redis stops when its fsync fails: Error: Server closed the connection | 355:M 01 Jan 2027 00:00:00.063 # Can't persist AOF for fsync error when the AOF fsync policy is 'always': I/O error. Exiting... | exit 0
+ok  freebsd: cat is told that a file isn't there, and others are: cat: /etc/hosts: No such file or directory |        0 |    72587 | there | exit 0
+ok  freebsd: fsync(1) hears of a failed fsync: fsync: fsync /data/x: Input/output error | 71 | exit 0; without the rule: 0 | exit 0
+ok  freebsd: Redis stops when its fsync fails: Error: Server closed the connection | 27:M 15 Jan 2027 00:00:00.082 # Can't persist AOF for fsync error when the AOF fsync policy is 'always': Input/output error. Exiting... | exit 0
+== misses
+ok  linux: MISSED, io_uring opens and reads a file without the call openat: by io_uring 9 a secret | cat: can't open '/data/secret': No such file or directory | exit 1
+ok  linux: a rule for io_uring_setup closes that way: io_uring_setup -38 | exit 0
+ok  linux: MISSED, a debugger in the guest changes the name after we looked: debugger 1 | secret 0 told many fine many | secret 0 told many fine many | secret -1 2 fine 1 | secret -1 2 fine 1 | secret -1 2 fine 1 | Segmentation fault | exit 139
+ok  linux: another thread that changes the name all the time wasn't quicker than us (which proves nothing: nobody holds it back)
+ok  linux: a name in a page that isn't in memory is found all the same: 4 page faults
+ok  linux: DIFFERS, a rule that reads a name at a bad address: the program dies, where the kernel says EFAULT: Segmentation fault | exit 139
+ok  linux: the kernel has a table for 32 bit programs, but the processor says it can't run them, and the kernel refuses one: /bin/thirtytwo: line 1: syntax error: unexpected word (expecting ")") | 2 | exit 0
+ok  freebsd: MISSED, a Linux program on FreeBSD has Linux's numbers: program -5 child -5 vfork child -5 | program 17 child -231 vfork child -25 | exit 0
+ok  freebsd: DIFFERS, a rule that reads a name at a bad address: the program dies, where the kernel says EFAULT: pid 25 (probe), jid 0, uid 0: exited on signal 11 (core dumped) | Segmentation fault (core dumped) | exit 139
+ok  freebsd: the kernel has a table for 32 bit programs, but the processor says it can't run them, and the kernel refuses one: sh: thirtytwo: Exec format error | 126 | exit 0
+== clock
+ok  linux: MISSED, `date` reads the time without a call; a program that makes the call is told 2000: 1 calls; Fri Jan  1 00:00:00 UTC 2027 | clock_gettime 0 seconds 946684800 and the counter can be read | Fri Jan  1 00:00:00 UTC 2027 | exit 0
+ok  linux: with { clock: "calls" }, `date` asks and is told 2000: 4 calls; Sat Jan  1 00:00:00 UTC 2000 | clock_gettime 0 seconds 946684800 and the counter can be read | Sat Jan  1 00:00:00 UTC 2000 | exit 0
+ok  freebsd: MISSED, `date` reads the time without a call; a program that makes the call is told 2000: 1 calls; Fri Jan 15 00:00:00 UTC 2027 | clock_gettime 0 seconds 946684800 and the counter can be read | Fri Jan 15 00:00:00 UTC 2027 | exit 0
+ok  freebsd: with { clock: "calls" }, `date` asks and is told 2000: 18 calls; Sat Jan  1 00:00:00 UTC 2000 | clock_gettime 0 seconds 946684800 and the counter can be read | Sat Jan  1 00:00:00 UTC 2000 | exit 0
+== replay
+ok  linux: the same seed and rules, in one go and in pieces: 4 of 4 the same, 4 different ends; ram 2c564ef5a00bd7d5
+ok  linux: from a snapshot in the middle, and from one while a call waits: 2 of 2 as the original that ran on, at 300 of 1242 calls
+ok  linux: and without the rules it's another end
+ok  freebsd: the same seed and rules, in one go and in pieces: 4 of 4 the same, 4 different ends; ram 77d21291d6225c7b
+ok  freebsd: from a snapshot in the middle, and from one while a call waits: 2 of 2 as the original that ran on, at 300 of 1241 calls
+ok  freebsd: and without the rules it's another end
+== plants
+ok  linux: nothing planted
+ok  linux: noticed: a second result where there is none: call 0 via 0: x1 is 0x5, not 0x78dde6e5fd29f055 |   call 1 via 0: x1 is 0x5, not 0xf1bbcdcbfa53e0a9 |   call 2 via 0: x1 is 0x5, not 0x6a99b4b1f77dd0f
+ok  linux: noticed: number 300 forgotten: call 300 via 0: x0 is 0xffffffffffffffda, not 0xffffffffffffffb3 | number in x8: 1029 of 1030 denied | exit 0
+ok  linux: noticed: the program counter stays at the call (planted.wasm)
+ok  freebsd: nothing planted
+ok  freebsd: noticed: an error without the carry flag: call 2 via 0: flags 31 is 0xd0000000, not 0xf0000000 |   call 4 via 0: flags 31 is 0xd0000000, not 0xf0000000 |   call 6 via 0: flags 31 is 0xd0000000
+ok  freebsd: noticed: a second result where there is none: call 1 via 0: x1 is 0x5, not 0xf1bbcdcbfa53e0a9 |   call 2 via 0: x1 is 0x5, not 0x6a99b4b1f77dd0fd |   call 3 via 0: x1 is 0x5, not 0xe3779b97f4a7c15
+ok  freebsd: noticed: number 300 forgotten: call 300 via 0: x0 is 0x2, not 0x4d | number in x8: 1027 of 1028 denied | by syscall(): 1028 of 1028 denied | by __syscall(): 1028 of 1028 denied | ex
+ok  freebsd: noticed: syscall() and __syscall() forgotten: exit 169
+ok  freebsd: noticed: the program counter stays at the call (planted.wasm)
+62 of 62 as expected, 110 s

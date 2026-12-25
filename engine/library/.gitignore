@@ -9,3 +9,4 @@ examples/node-ci/project/node_modules/
 examples/node-ci/node-ci.html
 test/burn/burn
 test/burn/burn-pie
+test/rules/rules

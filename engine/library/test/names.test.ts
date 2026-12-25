@@ -13,7 +13,7 @@ import { always, defineScenario, explore, sometimes } from "../src/node.ts";
 import { boot, tar } from "./help.ts";
 
 test("exactly these names are exported", () => assert.deepEqual(Object.keys(all).sort(), [
-	"ExecFailed", "HostFailure", "Mismatch", "NotReached", "RUN", "Snapshot", "SnapshotRefused", "Violated", "World", "always", "boot", "defineScenario", "defineWorld", "explain", "explainWaiting", "explore", "folded",
+	"CALLS", "ExecFailed", "HostFailure", "Mismatch", "NotReached", "RUN", "Snapshot", "SnapshotRefused", "Violated", "World", "always", "boot", "defineScenario", "defineWorld", "explain", "explainWaiting", "explore", "folded",
 	"loadKernel", "loadSnapshot", "ns", "printed", "received", "replay", "seeWrites", "sent", "show", "sometimes", "text", "unflushed", "writes", "written",
 ]));
 

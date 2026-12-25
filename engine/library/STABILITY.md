@@ -4,7 +4,7 @@
 
 To keep seeds good for years, fix both versions in your lockfile.
 
-**Recipes and snapshots** carry `RUN`, the kernel, and a hash of the machines: their files, disks, memory, environment, `run`, faults, and the network. If one of these differs, `replay()` and `loadSnapshot()` throw `Mismatch`. A replay also checks how far the machines are at each step, and the digest at the end.
+**Recipes and snapshots** carry `RUN`, the kernel, and a hash of the machines: their files, disks, memory, environment, `run`, faults, rules, and the network. If one of these differs, `replay()` and `loadSnapshot()` throw `Mismatch`. A replay also checks how far the machines are at each step, and the digest at the end.
 
 They can't see your own code. A **seed** in `explore` or `show` leads to the same run only while `setup` and `test` do the same with the world. If you change them, or they depend on the clock, `Math.random()` or a service, use the recipe: it has what they did, and not how they decided it.
 

@@ -31,6 +31,10 @@ describe("examples", { concurrency: 2 }, () => {
 		assert.equal(b.out, a.out);
 		rmSync(dir, { recursive: true });
 	});
+	test("rules.ts: each rule answers once, and the program hears of it", async () => {
+		const r = await run([at("examples/rules.ts")]);
+		assert.match(r.out, /Operation not permitted\n\(1\)[^]*No such file or directory\n\(1\)[^]*I\/O error\n\(1\)[^]*\(77\)/, r.err);
+	});
 	test("counter.ts loses additions now and then, and with a lock never", async () => {
 		const r = await explore("counter.ts", "100");
 		assert.ok(r.code === 1 && r.failed.length >= 3 && r.failed.length < 50 && r.failed.every((f) => /^counted to \d+ and not to 20$/.test(f.message!)));

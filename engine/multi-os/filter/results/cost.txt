@@ -1,0 +1,17 @@
+linux: 200,000 calls and nothing else
+  without the patch: 0.49 0.58 0.49 s; 397 M instructions, 0 stops
+  filter off: 0.49 0.83 0.46 s; 397 M instructions, 0 stops
+  on for one call that nobody makes: 0.57 0.49 0.66 s; 397 M instructions, 0 stops
+  on for all, let go: 0.82 0.80 0.69 s; 397 M instructions, 200139 stops
+  on for all, answered: 0.25 0.22 0.31 s; 306 M instructions, 200139 stops
+linux: a shell that starts 100 programs, SQLite
+  without the patch: 2.25 1.53 1.72 s; 442 M instructions, 0 stops
+  filter off: 1.48 1.91 1.91 s; 442 M instructions, 0 stops
+  on for one call that nobody makes: 1.37 1.41 1.39 s; 442 M instructions, 0 stops
+  on for all, let go: 1.50 1.83 1.56 s; 442 M instructions, 2933 stops
+freebsd: 200,000 calls and nothing else
+  without the patch: 0.77 0.83 0.84 s; 354 M instructions, 0 stops
+  filter off: 0.51 0.43 0.57 s; 354 M instructions, 0 stops
+  on for one call that nobody makes: 0.73 0.56 0.47 s; 354 M instructions, 0 stops
+  on for all, let go: 1.31 0.89 0.57 s; 354 M instructions, 200167 stops
+  on for all, answered: 0.53 0.35 0.33 s; 287 M instructions, 200167 stops

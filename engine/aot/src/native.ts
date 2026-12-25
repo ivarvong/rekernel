@@ -30,8 +30,8 @@ export interface Board {
 }
 /** Is told of the program's calls, as the observer is of an arm64 program's (engine/trace). */
 export interface NativeWatch {
-	/** It goes on, with the registers at `x`. `memory`: its own, undefined at its very start, when its arguments are still where exec put them. */
-	enter(pid: number, parent: number, x: number, cpu: number, icount: number, memory: (() => Uint8Array) | undefined): void;
+	/** It goes on, with the registers at `x`. `memory`: its own, undefined at its very start, when its arguments are still where exec put them. `put` writes there, as the kernel does for a call. */
+	enter(pid: number, parent: number, x: number, cpu: number, icount: number, memory: (() => Uint8Array) | undefined, put?: (at: number, b: Uint8Array) => void): void;
 	/** It goes on, and not from a call. */
 	on(pid: number, parent: number): void;
 	/** It makes a call, with the registers at `x`. Since the last enter() others may have run, so it says again whose they are. */
@@ -154,7 +154,7 @@ class Task {
 	async run(regs: number): Promise<number> {
 		const b = this.#h.board, { s } = this, dv = b.dv(), cpu = b.cpu(), w = b.watch, first = !s.start;
 		if (this.#ended !== null) return Number(this.#ended); // the kernel ends a program that trapped, so it isn't asked again
-		if (first || s.nr !== TICK) w?.enter(s.pid, this.#h.pidOf(s.parent), regs, cpu, this.#icount(), first ? undefined : () => this.memory);
+		if (first || s.nr !== TICK) w?.enter(s.pid, this.#h.pidOf(s.parent), regs, cpu, this.#icount(), first ? undefined : () => this.memory, (at, b) => { this.memory.set(b, at); this.#keep({ at, b: b.slice() }, b.length); });
 		else w?.on(s.pid, this.#h.pidOf(s.parent));
 		const again = !first && s.nr !== TICK && dv.getBigUint64(regs + PC, true) !== AT_CALL;
 		if (!again) {

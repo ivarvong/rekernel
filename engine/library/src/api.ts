@@ -6,6 +6,7 @@ export { type CallEvent, type CompareEvent, type DiskEvent, type EndEvent, type 
 export { type Write, type Writes, seeWrites, unflushed, writes, written } from "./writes.ts";
 export { type BranchOptions, type BootOptions, type Compiled, ExecFailed, type Faults, HostFailure, type Kernel, type Link, type MachineSpec, Mismatch, type Network, NotReached, RUN, type Recipe, type RunOptions, Snapshot, type SnapshotParts, SnapshotRefused, type Stop, Violated, type Watch, World, type WorldSpec } from "./world.ts";
 export type { Paged, Scratch } from "../../machine/src/disk.ts";
+export { type Arg, CALLS, type Rule } from "./rules.ts";
 export { type Frame, type Profile, type Sample, folded } from "./profile.ts";
 export type { File } from "./guest.ts";
 export { ns, show, type Time } from "./time.ts";

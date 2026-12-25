@@ -19,6 +19,7 @@ import { type Event, type EventOf, type Waiting, addressIn, errno } from "./even
 import { COMMAND_MAX, type ConsoleState, DISK_BYTES, type File, OWN, archive, blankDisk, command, join, split, superblocks } from "./guest.ts";
 import { type Profile, Tally } from "./profile.ts";
 import type { Property, Violation } from "./property.ts";
+import { NAMELESS, type PlainRule, type Rule, type RulesState, gateOf, luck, newRules, plainRules } from "./rules.ts";
 import { type Flat, flat, plain, unflat } from "./state.ts";
 import { type Time, ns, ppm, show } from "./time.ts";
 
@@ -48,6 +49,8 @@ export interface MachineSpec {
 	/** Compile hot code of the programs. Long computing takes about half as long, and a start no less. Not in Workers. Digests are equal only between runs with the same setting. Default false. */
 	jit?: boolean;
 	faults?: Faults;
+	/** What its programs may ask the kernel for, and what they are told instead. An empty list changes nothing, and lets branch() and setRules() give it some later. */
+	rules?: readonly Rule[];
 	/** Default: that of the world. */
 	kernel?: Kernel;
 }
@@ -108,6 +111,8 @@ export interface BranchOptions {
 	network?: Network;
 	/** By machine. They replace all of its faults. */
 	faults?: Record<string, Faults>;
+	/** By machine. They replace all of its rules, and start to count anew. */
+	rules?: Record<string, readonly Rule[]>;
 	watch?: Watch;
 	/** A world of the same machines that you are done with. It ends here, and the branch takes its memory: only a collector frees memory, at its leisure, and in 128 MB there is no room for two. */
 	into?: World;
@@ -143,7 +148,8 @@ type Step = { at: number; insns: number; /** Its only machine had ended. */ ende
 	| { do: "reseed"; seed: string }
 	| { do: "random"; n: number }
 	| { do: "snapshot"; /** It wasn't to be had. Asking took time all the same. */ refused?: true }
-	| { do: "branch"; seed?: string; network?: Network; faults?: Record<string, Faults> });
+	| { do: "rules"; rules: Record<string, PlainRule[]> }
+	| { do: "branch"; seed?: string; network?: Network; faults?: Record<string, Faults>; rules?: Record<string, PlainRule[]> });
 /** A run, as data that JSON can hold: with the same machines, replay() makes the same one. `t`: where it ends. `steps`: what was done to the world, in a form that can change in any version. */
 export interface Recipe { readonly rekernel: number; readonly kernel: string; readonly machines: string; readonly seed: string; readonly steps: readonly unknown[]; readonly t: number; readonly ended?: true; readonly digest: string }
 
@@ -166,9 +172,9 @@ export class Mismatch extends Error { override name = "Mismatch"; }
 // ---- what the caller may write ---------------------------------------------------------------------------------------------------------
 
 const KEYS: Record<string, string[]> = {
-	spec: ["machines", "network", "properties", "watch", "kernel", "seed", "setup", "test"], machine: ["files", "root", "compiled", "run", "env", "memory", "disk", "jit", "faults", "kernel"], faults: ["interrupt", "disk"], interrupt: ["every", "upTo"],
+	spec: ["machines", "network", "properties", "watch", "kernel", "seed", "setup", "test"], machine: ["files", "root", "compiled", "run", "env", "memory", "disk", "jit", "faults", "rules", "kernel"], faults: ["interrupt", "disk"], interrupt: ["every", "upTo"],
 	disk: ["read", "write", "flush", "jitter", "error", "slow"], slow: ["chance", "upTo"], link: ["latency", "jitter", "loss", "duplicate", "corrupt", "slow"], network: ["latency", "jitter", "loss", "duplicate", "corrupt", "slow", "links"],
-	watch: ["calls", "data", "programs", "compare", "repeats", "profile", "keep"], run: ["for", "until", "stop", "signal"], waitFor: ["for", "orFail", "signal"], exec: ["for", "signal"], branch: ["seed", "network", "faults", "watch", "into"], powerCut: ["at", "mode"], partition: ["oneWay"], replay: ["until", "watch"], rewind: ["watch"],
+	watch: ["calls", "data", "programs", "compare", "repeats", "profile", "keep"], run: ["for", "until", "stop", "signal"], waitFor: ["for", "orFail", "signal"], exec: ["for", "signal"], branch: ["seed", "network", "faults", "rules", "watch", "into"], powerCut: ["at", "mode"], partition: ["oneWay"], replay: ["until", "watch"], rewind: ["watch"],
 };
 /** Node runs TypeScript without checking it, so a misspelt setting would do nothing, silently. */
 export function known(kind: string, x: object | undefined, where: string): void {
@@ -194,6 +200,7 @@ const typed = (m: MachineSpec, where: string): void => {
 	if (t !== undefined && !["put", "get", "drop"].every((k) => typeof t?.[k] === "function")) throw new TypeError(`${where}.disk.scratch is { put, get, drop }, not ${said(t)}`);
 	if (m.jit !== undefined && typeof m.jit !== "boolean") throw new TypeError(`${where}.jit is true or false, not ${said(m.jit)}`);
 };
+const isScript = (b: Uint8Array | undefined): boolean => b?.[0] === 0x23 && b[1] === 0x21;
 const isCompiled = (x: unknown): x is Uint8Array | WebAssembly.Module => x instanceof Uint8Array || x instanceof WebAssembly.Module;
 /** A seed is written into recipes as a text. */
 export function seedOf(x: unknown, where: string): string {
@@ -223,7 +230,7 @@ const faultsOf = (f: Faults = {}): NodeSpec["faults"] => ({
 });
 
 interface Made { names: string[]; images: Image[]; /** Paths of the programs compiled ahead of time. */ compiled: Set<string>; programs: Built["programs"]; data: Built["data"]; files: string }
-interface Built { spec: WorldSpec; kernel: Kernel; /** By machine. */ kernels: Kernel[]; /** All of them in one text, for recipes and snapshots. */ on: string; names: string[]; images: Image[]; compiled: Set<string>; /** By machine: the program that a path leads to, through links. */ programs: ((path: string) => string | undefined)[]; /** By machine: the bytes of a file that it was given. */ data: ((path: string) => Uint8Array | undefined)[]; id: string }
+interface Built { /** By machine. Undefined: it takes none. */ rules: (PlainRule[] | undefined)[]; spec: WorldSpec; kernel: Kernel; /** By machine. */ kernels: Kernel[]; /** All of them in one text, for recipes and snapshots. */ on: string; names: string[]; images: Image[]; compiled: Set<string>; /** By machine: the program that a path leads to, through links. */ programs: ((path: string) => string | undefined)[]; /** By machine: the bytes of a file that it was given. */ data: ((path: string) => Uint8Array | undefined)[]; id: string }
 const built = new WeakMap<object, { like: string; made: Promise<Made> }>(), numbers = new WeakMap<object, number>();
 let next = 1;
 /** Images are made once for each object of machines, so that seeds and branches share them, and again if what it says has changed. */
@@ -238,12 +245,14 @@ async function build(spec: WorldSpec, kernel: Kernel): Promise<Built> {
 	const say = (v: unknown): unknown => { if (v instanceof Uint8Array || v instanceof WebAssembly.Module) { if (!numbers.has(v)) numbers.set(v, next++); return { bytes: numbers.get(v) }; } if (typeof (v as Paged | null)?.read === "function") { const p = v as Paged; if (!numbers.has(p)) numbers.set(p, next++); return { image: `${p.length}:${p.id}`, read: numbers.get(p) }; } return v && typeof v === "object" ? Object.entries(v).map(([k, x]) => [k, say(x)]) : v; };
 	const kernels = names.map((n) => machines[n]!.kernel ?? kernel), called = kernels.map((k) => `${k.os} ${k.id}`), on = new Set(called).size === 1 ? called[0]! : called.map((k, i) => `${names[i]}: ${k}`).join(", ");
 	for (const [i, k] of kernels.entries()) if (k.os !== "linux") throw new Error(`${names[i]}: this rekernel runs Linux and not ${said(k.os)}`);
-	const like = JSON.stringify([on, names.map((n) => { const { faults: _, kernel: __, ...m } = machines[n]!; return [n, say(m)]; })]);
+	const like = JSON.stringify([on, names.map((n) => { const { faults: _, kernel: __, rules: ___, ...m } = machines[n]!; return [n, say(m)]; })]);
 	let b = built.get(machines);
 	if (b?.like !== like) built.set(machines, (b = { like, made: make(machines, kernels) }));
 	const { files, ...m } = await b!.made, h = new Hash64(0x1d).str(files);
 	for (const n of names) h.str(canon(faultsOf(machines[n]!.faults)));
-	return { ...m, spec, kernel, kernels, on, id: h.str(canon(linksOf(spec.network))).hex() };
+	const rules = names.map((n, i) => { const r = machines[n]!.rules; return r && plainRules(r, `machines.${n}.rules`, m.programs[i]!, (p) => isScript(m.data[i]!(p))); });
+	if (rules.some((r) => r?.length)) h.str(canon(rules.map((r) => r ?? [])));
+	return { ...m, rules, spec, kernel, kernels, on, id: h.str(canon(linksOf(spec.network))).hex() };
 }
 /** The part of an image that says where its superblocks are. */
 const head = (d: Uint8Array | Paged): Uint8Array => { if (d instanceof Uint8Array) return d; const b = new Uint8Array(Math.min(d.length, 4096)); d.read(0, b); return b; };
@@ -287,12 +296,15 @@ function compile(p: Uint8Array | WebAssembly.Module, where: string): Promise<Web
 
 // ---- the state that this file keeps for a machine, beside the machine -------------------------------------------------------------------
 
-interface Side { known?: Known; console: ConsoleState; /** The init listens. Before, the console would repeat what it is sent. */ up: boolean; /** The init's first own program has started: what ran before is rekernel's too. */ begun?: boolean; /** Why it is no more, if it has ended. */ ended?: string; /** The time of its newest event. */ last: number; /** When the stretch began that its programs compute in: the time of what they compare. */ since: number; /** Bytes of its kernel's record that were lost before its last observer. */ missed: number }
+interface Side { known?: Known; console: ConsoleState; /** The init listens. Before, the console would repeat what it is sent. */ up: boolean; /** The init's first own program has started: what ran before is rekernel's too. */ begun?: boolean; /** Why it is no more, if it has ended. */ ended?: string; /** The time of its newest event. */ last: number; /** When the stretch began that its programs compute in: the time of what they compare. */ since: number; /** Bytes of its kernel's record that were lost before its last observer. */ missed: number; /** If it takes some. */ rules?: RulesState; /** They hold: the init is done with its own preparations. */ ruled?: boolean }
 interface Reply { code: number; output: string }
 interface Answer { out: string[]; reply?: Reply; lost?: boolean }
 interface Due { machine: string; at: number }
 /** Of a snapshot: all that isn't in the machines. */
 interface Extra { sides: Side[]; /** Events that a machine ahead of the others has had already. */ ahead: { e: Event; i: number }[]; states: Record<string, { state: unknown; found: boolean }>; unseen: Record<string, number>; due: Due[]; violations: Violation[]; random: PrngState; execs: number; steps: Step[]; seed: string; machines: string }
+
+/** With rules, how far they are is a part of the world: with another count, it goes on in another way. */
+const withRules = (digest: string, sides: Side[]): string => (sides.some((s) => s.rules?.rules.length) ? new Hash64(0x1d).str(digest).str(canon(sides.map((s) => (s.rules?.rules.length ? s.rules : null)))).hex() : digest);
 
 const BUSY = "the world is running: await one call before you make the next";
 /** The hash at the end of an encoded snapshot, padded. */
@@ -306,9 +318,10 @@ export class Snapshot {
 	readonly digest: string;
 	/** @internal */ readonly core: WorldSnapshot;
 	/** @internal */ readonly extra: Extra;
+	/** @internal */ get built(): Built { return this.#built; }
 	#built: Built;
 	/** What the world that it was taken of was watched for. Not in the bytes: loadSnapshot() is told. */ #watch: Watch;
-	/** @internal */ constructor(b: Built, core: WorldSnapshot, extra: Extra, watch: Watch) { this.#built = b; this.#watch = watch; this.core = core; this.extra = extra; this.t = core.t; this.digest = core.digest; }
+	/** @internal */ constructor(b: Built, core: WorldSnapshot, extra: Extra, watch: Watch) { this.#built = b; this.#watch = watch; this.core = core; this.extra = extra; this.t = core.t; this.digest = withRules(core.digest, extra.sides); }
 	/** Another world that goes on from here. With a `seed`, its luck is new. Without, it does exactly what the original does. It is watched as the original is, unless you say otherwise. */
 	branch(o: BranchOptions = {}): Promise<World> { return World.from(this.#built, this, o.watch === undefined ? { ...o, watch: this.#watch } : o); }
 	/** For a file or a database. loadSnapshot() reads it, with the same machines: files and disk images aren't in it. */
@@ -327,12 +340,21 @@ export class Snapshot {
 		if (x.rekernel !== RUN) throw new Mismatch(`the snapshot was taken with run version ${x.rekernel}, and this rekernel has ${RUN}`);
 		if (new TextDecoder().decode(bytes.subarray(n)).trimEnd() !== contentId(bytes.subarray(0, n), b.kernel.hash)) throw new Mismatch("the snapshot is damaged");
 		if (x.kernel !== b.on) throw new Mismatch(`the snapshot was taken with kernel ${x.kernel}, not ${b.on}`);
-		if (x.machines !== b.id) throw new Mismatch("the snapshot was taken of other machines: other files, disks, memory, faults or network");
+		if (x.machines !== b.id) throw new Mismatch("the snapshot was taken of other machines: other files, disks, memory, faults, rules or network");
 		if (!!x.apart !== !!memory || (memory && memory.length !== b.names.length)) throw new Mismatch(memory ? "these parts don't belong together" : "this is only the head of a snapshot: give loadSnapshot() all of its parts()");
 		let core: WorldSnapshot;
 		try { core = decodeWorld(x.core, Object.fromEntries(b.names.map((n, i) => [n, b.images[i]!])), memory && Object.fromEntries(b.names.map((n, i) => [n, memory[i]!]))); } catch (e) { throw memory ? new Mismatch("the memory of the snapshot isn't the one that its head speaks of", { cause: e }) : e; }
 		return new Snapshot(b, core, unflat(x.extra as Flat) as Extra, b.spec.watch ?? {});
 	}
+}
+
+function rulesFor(b: Built, rules: Record<string, readonly Rule[]>, where: string): Record<string, PlainRule[]> {
+	return Object.fromEntries(Object.entries(rules).map(([n, r]) => {
+		const i = b.names.indexOf(n);
+		if (i < 0) throw new Error(`no machine ${n}`);
+		if (!b.rules[i]) throw new Error(`${where}: ${n} was booted without \`rules\`. Give it an empty list there if they are to come later`);
+		return [n, plainRules(r, `${where}.${n}`, b.programs[i]!, (p) => isScript(b.data[i]!(p)))];
+	}));
 }
 
 const TYPES: Event["type"][] = ["call", "start", "exit", "output", "disk", "frame", "interrupt", "power", "end", "compare"];
@@ -409,7 +431,7 @@ export class World {
 		if (watch.profile !== undefined && !(Number.isSafeInteger(watch.profile) && watch.profile > 0)) throw new RangeError(`watch.profile: one sample in so many instructions, a whole number from 1, not ${said(watch.profile)}`);
 		if (watch.profile) this.#tally = new Tally(watch.profile, (machine, file) => this.#elf(b.names.indexOf(machine), file));
 		this.#alone = b.names.length === 1;
-		this.#sides = x ? structuredClone(x.sides) : b.names.map(() => ({ console: { line: "", frame: null }, up: false, last: 0, since: 0, missed: 0 }));
+		this.#sides = x ? structuredClone(x.sides) : b.names.map((n, i) => ({ console: { line: "", frame: null }, up: false, last: 0, since: 0, missed: 0, ...(b.rules[i] ? { rules: newRules(b.rules[i]!, seed, n) } : {}) }));
 		for (const p of structuredClone(x?.ahead ?? [])) this.#pending.push({ ...p, n: this.#n++ });
 		const p = b.spec.properties ?? [];
 		if (!Array.isArray(p)) throw new TypeError("properties is a list: [always(...), sometimes(...)]");
@@ -437,7 +459,7 @@ export class World {
 		return w;
 	}
 	/** @internal */ static async load(spec: WorldSpec, kernel: Kernel, bytes: Uint8Array | SnapshotParts): Promise<Snapshot> { return Snapshot.decode(await build(spec, kernel), bytes); }
-	/** @internal */ static async from(b: Built, s: Snapshot, o: BranchOptions): Promise<World> {
+	/** @internal */ static async from(b: Built, s: Snapshot, o: BranchOptions, rules: Record<string, PlainRule[]> | undefined = o.rules && rulesFor(b, o.rules, "rules")): Promise<World> {
 		known("branch", o, "branch()"); knownNetwork(o.network, b.names);
 		for (const [k, f] of Object.entries(o.faults ?? {})) knownFaults(f, `faults.${k}`);
 		for (const [k, f] of Object.entries(o.faults ?? {})) { if (!b.names.includes(k)) throw new Error(`no machine ${k}`); possible(b.spec.machines[k], f, `faults.${k}`); }
@@ -449,10 +471,14 @@ export class World {
 		const w = new World(b, s.extra.seed, o.watch!, s.extra);
 		w.#core = await Core.restore(s.core, { seed, nodes: w.#nodes(Object.fromEntries(Object.entries(o.faults ?? {}).map(([k, f]) => [k, faultsOf(f)])), memory), ...(o.network ? linksOf(o.network) : {}), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
 		w.#origin = w.#latest = s;
-		if (seed !== undefined) w.#random = new Prng(String(w.#core.opts.seed), "rekernel/random");
-		if (seed !== undefined || o.network || o.faults) w.#steps.push({ ...w.#mark(), do: "branch", ...(seed === undefined ? {} : { seed }), ...(o.network ? { network: o.network } : {}), ...(o.faults ? { faults: o.faults } : {}) });
+		if (seed !== undefined) { w.#random = new Prng(String(w.#core.opts.seed), "rekernel/random"); w.#luck(); }
+		if (rules) w.#rule(rules);
+		if (seed !== undefined || o.network || o.faults || rules) w.#steps.push({ ...w.#mark(), do: "branch", ...(seed === undefined ? {} : { seed }), ...(o.network ? { network: o.network } : {}), ...(o.faults ? { faults: o.faults } : {}), ...(rules ? { rules } : {}) });
 		return w;
 	}
+	/** New luck for the rules with a `chance`. */
+	#luck(): void { for (const [i, s] of this.#sides.entries()) if (s.rules) s.rules = { ...s.rules, random: luck(String(this.#core.opts.seed), this.#b.names[i]!) }; }
+	#rule(rules: Record<string, PlainRule[]>): void { for (const [n, r] of Object.entries(rules)) { const side = this.#sides[this.#b.names.indexOf(n)]!; side.rules = newRules(r, String(this.#core.opts.seed), n, (side.rules?.turn ?? 0) + 1); } }
 
 	// ---- what the machines say ------------------------------------------------------------------------------------------------------
 
@@ -476,19 +502,22 @@ export class World {
 				if (c.name === "start") { if (wanted(program)) say({ type: "start", t: c.t, machine: name, program, pid: c.tgid, ...parent(c.tgid), argv: c.paths, env: c.given.map((g) => new TextDecoder().decode(g)) }); return; }
 				if (c.name === "counter" || !wanted(program)) return;
 				this.#blind(c, program);
-				say({ type: "call", t: c.done < 0 ? this.#observers[i]!.now() : c.done, machine: name, name: c.name, program, pid: c.tgid, tid: c.tid, began: c.t, args: c.args, ret: c.ret === undefined ? undefined : Number(c.ret), error: errno(c.ret === undefined ? undefined : Number(c.ret)), file: c.files[0], address: addressIn(c), files: c.files, paths: c.paths, given: c.given, got: c.got, cut: c.cut, noData: c.noData });
+				say({ type: "call", t: c.done < 0 ? this.#observers[i]!.now() : c.done, machine: name, name: c.name, program, pid: c.tgid, tid: c.tid, began: c.t, args: c.args, ret: c.ret === undefined ? undefined : Number(c.ret), error: errno(c.ret === undefined ? undefined : Number(c.ret)), file: c.files[0], address: addressIn(c), files: c.files, paths: c.paths, given: c.given, got: c.got, cut: c.cut, noData: c.noData, ...(c.rule === undefined ? {} : { rule: c.rule }) });
 			};
 			return {
 				name, image: this.#b.images[i]!, faults: faults[name], memory: memories[i], jit: this.#b.spec.machines[name]!.jit,
 				observer: () => {
 					side().missed += this.#observers[i]?.missed ?? 0;
 					const known = side().known, o: Observer = new Observer({
-						recorder: this.#b.kernels[i]!.recorder, known, classes: w.compare ? undefined : [], calls: w.calls === false ? false : { maxData: w.data ?? 4096, onCall }, distinct: !w.repeats,
+						recorder: this.#b.kernels[i]!.recorder, known, classes: w.compare ? undefined : [], calls: w.calls === false && !side().rules ? false : { maxData: w.data ?? 4096, onCall }, distinct: !w.repeats,
+						...(side().rules ? { gate: gateOf(() => side().rules, { nameless: () => { this.#unseen[NAMELESS] = (this.#unseen[NAMELESS] ?? 0) + 1; }, mine: (tgid) => !!side().ruled && o.lineage(tgid).some((p) => !own(p)), program: (tgid) => o.program(tgid), lineage: (tgid) => o.lineage(tgid) }) } : {}),
 						size: w.compare ? undefined : { buffer: 4, sites: 4, repeats: 4 },
 						programs: (p) => (w.calls !== false && !own(p.path)) || compared(p.path), code: (file, p) => compared(p.path) && file === p.path,
 						onProcess: (e) => {
 							stretch();
 							if (e.what === "exec" && own(e.path)) this.#sides[i]!.begun = true;
+							// The init is rekernel's from here on. Whatever has run another program since then is the machine's, also with a copy of rekernel's own.
+							if (e.what === "exec" && e.tgid === 1 && own(e.path) && side().rules && !side().ruled) { side().ruled = true; o.afresh(1); }
 							if (!wanted(e.path) || e.tgid === 1 || !this.#sides[i]!.begun) return;
 							const t = Math.max(e.t, side().last);
 							if (e.what === "exit") say({ type: "exit", t, machine: name, program: e.path, pid: e.tgid, ...(e.code & 127 ? { code: 128 + (e.code & 127), signal: e.code & 127 } : { code: e.code >> 8 & 255 }) });
@@ -515,7 +544,7 @@ export class World {
 					else {
 						const m = this.#core.nodes.get(name)!;
 						say({ type: "power", t: d.t, machine: name, mode: d.mode, inCache: m.disks.reduce((n, x) => n + x.cache.length, 0), underWay: m.queue.h.filter((e) => e.kind === "blk" && e.op === 1).length });
-						Object.assign(this.#sides[i]!, { console: { line: "", frame: null }, up: false, begun: false, ended: undefined });
+						Object.assign(this.#sides[i]!, { console: { line: "", frame: null }, up: false, begun: false, ruled: undefined, ended: undefined });
 					}
 				},
 				onConsole: (s, t) => { passed(); split(this.#sides[i]!.console, s, (text) => say({ type: "output", t, machine: name, text }), (f) => this.#answer(f, i)); },
@@ -525,6 +554,7 @@ export class World {
 	#firstFaults(): Record<string, NodeSpec["faults"]> { return Object.fromEntries(this.#b.names.map((n) => [n, faultsOf(this.#b.spec.machines[n]!.faults)])); }
 	/** Data that went another way than through the buffers of a call. */
 	#blind(c: Call, program: string): void {
+		if (c.rule !== undefined) return;
 		const note = (what: string): void => { const k = `${program}: ${what}`; this.#unseen[k] = (this.#unseen[k] ?? 0) + 1; };
 		if (c.name === "mmap" && c.args[3]! & 1n && c.args[2]! & 2n && c.ret !== undefined && !errno(Number(c.ret))) note(`${Number(c.args[4]! & 0xffffffffn) === 0xffffffff ? "shared memory" : "a file"} mapped to be written, without a call for each write`);
 		else if (/^call_42[567]$/.test(c.name)) note("io_uring");
@@ -627,6 +657,8 @@ export class World {
 	/** @internal The programs that a path leads to, on any machine. */ real(path: string): string[] { return this.#b.programs.flatMap((f) => f(path) ?? []); }
 	/** Power cuts that were asked for with `at` and are still to come. */
 	get due(): readonly { machine: string; at: number }[] { return this.#due; }
+	/** The rules of a machine, and how far they are: `seen` says how often the conditions of one held for a call that no rule before it had decided, and `applied` how often it then decided. One that was never applied has tested nothing. */
+	rules(machine: string): { name: string; seen: number; applied: number }[] { this.#known(machine); const s = this.#sides[this.#b.names.indexOf(machine)]!.rules; return s ? s.rules.map((r, i) => ({ name: r.name, seen: s.seen[i]!, applied: s.applied[i]! })) : []; }
 	/** What the watched programs did that `events` can't show, and how often: data that moved without passing through a call. A property about it proves nothing. */
 	get unseen(): Record<string, number> {
 		const missed = this.#observers.reduce((n, o, i) => n + o.missed + this.#sides[i]!.missed, 0);
@@ -640,7 +672,7 @@ export class World {
 		return () => void this.#listeners.splice(this.#listeners.indexOf(l), 1);
 	}
 	/** A hash of everything: all memory, disks, clocks, frames on their way. */
-	async digest(): Promise<string> { return (await this.#core.digest()).hash; }
+	async digest(): Promise<string> { return withRules((await this.#core.digest()).hash, this.#sides); }
 	/** The disk of a machine as it stands: what its base image and all completed writes make. Good until the world goes on. To make an image: `sync` in the machine first. */
 	disk(machine: string): Paged {
 		this.#known(machine);
@@ -742,12 +774,13 @@ export class World {
 					await this.#core.crash(s.machine, s.mode);
 					this.#deliver();
 					// A machine that had ended has no power to lose, and says nothing. It starts again all the same.
-					if (was.ended) { Object.assign(was, { console: { line: "", frame: null }, up: false, begun: false, ended: undefined }); this.#hand({ type: "power", t: Math.max(this.t, was.last), machine: s.machine, mode: s.mode, inCache, underWay: 0 }); }
+					if (was.ended) { Object.assign(was, { console: { line: "", frame: null }, up: false, begun: false, ruled: undefined, ended: undefined }); this.#hand({ type: "power", t: Math.max(this.t, was.last), machine: s.machine, mode: s.mode, inCache, underWay: 0 }); }
 				} else { await this.#core.crashAt(s.machine, s.when, s.mode); this.#due.push({ machine: s.machine, at: s.when }); }
 				break;
 			case "partition": this.#core.partition(s.a, s.b, s.oneWay); break;
 			case "heal": this.#core.heal(); break;
-			case "reseed": this.#core.reseed(s.seed); this.#random = new Prng(String(this.#core.opts.seed), "rekernel/random"); break;
+			case "reseed": this.#core.reseed(s.seed); this.#random = new Prng(String(this.#core.opts.seed), "rekernel/random"); this.#luck(); break;
+			case "rules": this.#rule(s.rules); break;
 			case "random": for (let i = 0; i < s.n; i++) this.#random.u32(); break;
 			default: throw new Error(`step ${s.do}`);
 		}
@@ -806,6 +839,12 @@ export class World {
 	async heal(): Promise<void> { await this.apply({ ...this.#mark(), do: "heal" }); }
 
 	/**
+	 * Other rules for a machine from here on, in place of all that it had. They start to count anew. A call that is under way goes on. The machine must have been booted with `rules`, if only an empty list: the
+	 * names of open files are followed from the start, or not at all.
+	 */
+	async setRules(machine: string, rules: readonly Rule[]): Promise<void> { this.#known(machine); await this.apply({ ...this.#mark(), do: "rules", rules: rulesFor(this.#b, { [machine]: rules }, "setRules()") }); }
+
+	/**
 	 * New luck from here on: interruptions, the network, disks and random(). With rewind(), it answers what else could have happened: `(await world.rewind(t)).reseed(2)`.
 	 * Unlike a snapshot, it doesn't stop the programs. The kernel's own random pool (/dev/urandom) stays: only a branch() with a seed gives that new bytes.
 	 */
@@ -831,7 +870,7 @@ export class World {
 		this.#deliver(false, true);
 		this.#steps.push({ ...mark, do: "snapshot", ...(refused ? { refused: true } : {}) });
 		if (refused) { this.#throw(); throw core; }
-		const sides = this.#sides.map((s, i): Side => ({ known: this.#observers[i]!.known(), console: { ...s.console }, up: s.up, begun: s.begun, last: s.last, since: s.since, missed: s.missed + this.#observers[i]!.missed }));
+		const sides = this.#sides.map((s, i): Side => ({ known: this.#observers[i]!.known(), console: { ...s.console }, up: s.up, begun: s.begun, last: s.last, since: s.since, missed: s.missed + this.#observers[i]!.missed, ...(s.rules ? { rules: structuredClone(s.rules), ruled: s.ruled } : {}) }));
 		const s = new Snapshot(this.#b, core, { sides, ahead: this.#pending.map(({ e, i }) => structuredClone({ e, i })), states: Object.fromEntries((this.#b.spec.properties ?? []).map((p, i) => [`${p.kind} ${p.name}`, { state: structuredClone(this.#states[i]), found: this.#found[i]! }])), unseen: { ...this.#unseen }, due: structuredClone(this.#due), violations: structuredClone(this.violations), random: this.#random.state(), execs: this.#execs, steps: [...this.#steps], seed: this.#boot, machines: this.#b.id }, this.#watch);
 		await this.#continue(s);
 		this.#throw(); // a property saw the last events only now
@@ -859,7 +898,7 @@ export class World {
 		if (r.rekernel !== RUN) throw new Mismatch(`the recipe is from run version ${r.rekernel}, and this rekernel has ${RUN}: install the version that made it`);
 		if (typeof r.digest !== "string") throw new Mismatch("the recipe has no digest, so nothing could say whether the run is the same");
 		if (r.kernel !== b.on) throw new Mismatch(`the recipe is for kernel ${r.kernel}, not ${b.on}`);
-		if (r.machines !== b.id) throw new Mismatch("the recipe is for other machines: other files, disks, memory, faults or network");
+		if (r.machines !== b.id) throw new Mismatch("the recipe is for other machines: other files, disks, memory, faults, rules or network");
 		const until = o.until === undefined ? r.t : ns(o.until), whole = o.until === undefined || until > r.t, w = await World.boot({ ...spec, watch: o.watch ?? spec.watch }, kernel, r.seed);
 		const end = await w.#play(r.steps as Step[], Math.min(until, r.t), whole);
 		if (!whole) return end;
@@ -884,7 +923,7 @@ export class World {
 			else if (s.do === "branch") {
 				const from = w.#latest!, watch = w.#watch;
 				await w.dispose();
-				w = await from.branch({ seed: s.seed, network: s.network, faults: s.faults, watch });
+				w = await World.from(from.built, from, { seed: s.seed, network: s.network, faults: s.faults, watch }, s.rules);
 			} else await w.apply(s);
 		}
 		await w.#to(until);
