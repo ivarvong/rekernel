@@ -61,6 +61,7 @@ The name of a machine is its host name. The others reach it by that name. There 
 | `compare` | programs of which to report every decision, with both values that it compared. Slow. Only of the program's own file, so link statically to see `memcmp` and its like. The same place with the same values is reported once in a world, whichever process it was: set `repeats: true` if you look at one process |
 | `repeats` | the same comparison with the same values again, too |
 | `profile` | look where the programs are once in every so many instructions of a machine, for `world.profile()`. 10,000 is a good start. Off by default |
+| `layer` | something of yours between each machine and what watches it, closer to the programs than events are: [Bloodline](../bloodline/README.md) uses it. It may only read, and it depends on the kernel's insides. Not together with `profile`. Type `Layer` |
 | `keep` | how many of the newest events stay in `world.events`. Default 100,000. `world.dropped` counts the others |
 
 `defineWorld(spec)` answers with its argument. It gives a spec in a file of its own its type.

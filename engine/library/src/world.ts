@@ -90,9 +90,13 @@ export interface Watch {
 	repeats?: boolean;
 	/** Look where the programs are once in every so many instructions of a machine: world.profile(). Default: never. */
 	profile?: number;
+	/** Something of yours between a machine and what watches it, for each machine and each time that it is switched on. See Layer. */
+	layer?: Layer;
 	/** Keep the newest so many events in `world.events`. Default 100,000. */
 	keep?: number;
 }
+/** What stands closer to the programs than this file does: it gives back an observer (engine/machine/src/machine.ts) that hands everything on to `observer`. Like that one it may only read. A world that is made with rewind() or replay() asks for its own, from the start of the run. */
+export type Layer = (of: { world: World; machine: string; observer: Observer }) => { attach(h: { memory: any; telemetry(): number; now(): number }): Promise<Record<string, unknown>> };
 
 export interface WorldSpec {
 	machines: Record<string, MachineSpec>;
@@ -174,7 +178,7 @@ export class Mismatch extends Error { override name = "Mismatch"; }
 const KEYS: Record<string, string[]> = {
 	spec: ["machines", "network", "properties", "watch", "kernel", "seed", "setup", "test"], machine: ["files", "root", "compiled", "run", "env", "memory", "disk", "jit", "faults", "rules", "kernel"], faults: ["interrupt", "disk"], interrupt: ["every", "upTo"],
 	disk: ["read", "write", "flush", "jitter", "error", "slow"], slow: ["chance", "upTo"], link: ["latency", "jitter", "loss", "duplicate", "corrupt", "slow"], network: ["latency", "jitter", "loss", "duplicate", "corrupt", "slow", "links"],
-	watch: ["calls", "data", "programs", "compare", "repeats", "profile", "keep"], run: ["for", "until", "stop", "signal"], waitFor: ["for", "orFail", "signal"], exec: ["for", "signal"], branch: ["seed", "network", "faults", "rules", "watch", "into"], powerCut: ["at", "mode"], partition: ["oneWay"], replay: ["until", "watch"], rewind: ["watch"],
+	watch: ["calls", "data", "programs", "compare", "repeats", "profile", "layer", "keep"], run: ["for", "until", "stop", "signal"], waitFor: ["for", "orFail", "signal"], exec: ["for", "signal"], branch: ["seed", "network", "faults", "rules", "watch", "into"], powerCut: ["at", "mode"], partition: ["oneWay"], replay: ["until", "watch"], rewind: ["watch"],
 };
 /** Node runs TypeScript without checking it, so a misspelt setting would do nothing, silently. */
 export function known(kind: string, x: object | undefined, where: string): void {
@@ -527,6 +531,8 @@ export class World {
 					});
 					side().known = undefined;
 					this.#observers[i] = o;
+					if (w.layer && w.profile) throw new Error("watch: a layer and a profile at once: the layer sees where the programs are, too");
+					if (w.layer) return w.layer({ world: this, machine: name, observer: o });
 					if (!w.profile) return o;
 					const { sampler } = this.#b.kernels[i]!;
 					if (!sampler) throw new Error(`watch.profile: the kernel of ${name} comes without a \`sampler\``);
@@ -952,8 +958,8 @@ export class World {
 		return this.#back(steps.filter((x) => x.at < last), last, watch);
 	}
 	async #back(steps: Step[], stand: number, watch: Watch): Promise<World> {
-		// Watching from a snapshot on needs to know what was watched before it. Otherwise from the start. A profile is of all of the run.
-		const from = same(watch, this.#watch) && !watch.profile ? [this.#latest, this.#origin].find((x) => x && (watch.calls === false || x.extra.sides.every((s) => s.known?.files)) && x.t <= stand && x.extra.steps.length <= steps.length) : undefined;
+		// Watching from a snapshot on needs to know what was watched before it. Otherwise from the start. A profile is of all of the run, and a layer may be.
+		const from = same(watch, this.#watch) && !watch.profile && !watch.layer ? [this.#latest, this.#origin].find((x) => x && (watch.calls === false || x.extra.sides.every((s) => s.known?.files)) && x.t <= stand && x.extra.steps.length <= steps.length) : undefined;
 		if (from) return (await from.branch({ watch })).#play(steps.slice(from.extra.steps.length), stand, true);
 		return (await World.boot({ ...this.#b.spec, watch }, this.#b.kernel, this.#boot)).#play(steps, stand, true);
 	}
