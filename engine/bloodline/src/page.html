@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Bloodline</title>
+<style>
+:root { color-scheme: light dark; --page: #f6f6f6; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666; --line: #dedede; --series-1: #257de0; --series-3: #00b894; --quiet: #b9b9b9; --wash: #257de022; --on: #ffffff; }
+@media (prefers-color-scheme: dark) { :root { --page: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c; --line: #333333; --series-1: #338ced; --series-3: #00a888; --quiet: #5c5c5c; --wash: #338ced33; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 20px 24px 40px; background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, sans-serif; }
+main { max-width: 1400px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 14px; margin: 0 0 8px; }
+p { margin: 0; } .soft { color: var(--text-secondary); }
+section { background: var(--surface-1); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-top: 14px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 14px; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 28px; margin-top: 12px; } .stats div { display: flex; flex-direction: column; } .stats b { font-size: 18px; font-weight: 600; }
+button, select, input { font: inherit; color: inherit; background: var(--surface-1); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; } button[aria-pressed=true] { border-color: var(--series-1); box-shadow: inset 0 0 0 1px var(--series-1); }
+:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+canvas { display: block; width: 100%; touch-action: none; }
+.key { display: inline-flex; align-items: center; gap: 6px; } .key i { width: 12px; height: 12px; border-radius: 3px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } th { text-align: left; font-weight: 500; color: var(--text-secondary); } th, td { padding: 4px 10px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; } td.n, th.n { text-align: right; white-space: nowrap; } td.f { overflow-wrap: anywhere; }
+#tip { position: fixed; z-index: 9; pointer-events: none; max-width: 460px; background: var(--surface-1); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px #0003; padding: 7px 10px; font-size: 13px; overflow-wrap: anywhere; } #tip b { font-weight: 600; } #tip div { color: var(--text-secondary); }
+pre { margin: 6px 0 0; padding: 10px; background: var(--page); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+</style>
+<main>
+<h1 id="title"></h1>
+<p class="soft" id="about"></p>
+<div class="row" id="filters">
+	<select id="run" aria-label="Which run of the program"></select>
+	<button id="all">All of it</button><button id="in">Closer</button><button id="out">Wider</button><button id="left" aria-label="Earlier">&larr;</button><button id="right" aria-label="Later">&rarr;</button>
+	<span id="window" class="soft"></span>
+</div>
+<div class="stats" id="stats"></div>
+<section><h2>Timeline</h2><p class="soft">Drag over a part to choose it. The rest of the page is about that part.</p><canvas id="time" tabindex="0" aria-label="Timeline. The arrow keys move, plus and minus change the size of the part."></canvas></section>
+<section>
+	<div class="row" style="margin-top:0"><span id="modes" class="row" style="margin:0" role="group" aria-label="What the flame graph counts"></span><input id="find" type="search" placeholder="Find a function" aria-label="Find a function"><button id="whole" hidden>Show all again</button>
+	<span class="key"><i style="background:var(--series-1)"></i>the program</span><span class="key"><i style="background:var(--series-3)"></i>Blood's std</span><span class="key"><i style="background:var(--quiet)"></i>runtime and C library</span></div>
+	<p class="soft" id="what" style="margin:8px 0"></p>
+	<canvas id="flame"></canvas>
+</section>
+<section><h2 id="th"></h2><table id="table"></table></section>
+<section id="again"><h2>Look closer</h2><p class="soft">The run is the same each time, so this part can be run again and looked at instruction by instruction.</p><pre id="command"></pre><button id="copy" style="margin-top:8px">Copy</button></section>
+<div id="tip" role="status" hidden></div>
+</main>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>/*SCRIPT*/</script>
+</html>

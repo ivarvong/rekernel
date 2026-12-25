@@ -1,0 +1,130 @@
+/// A program whose allocations are known: how many, how large, who asks for them, and which of them stay. The tests of Bloodline hold what it sees against that.
+/// It waits for a line before each part, so that somebody can attach between two of them.
+namespace known;
+
+priv struct Leaf { a: u64, b: u64 }
+
+/// `n` blocks of 1,032 bytes (1,024 and the guard), and all of them stay with the caller.
+@inline(never)
+priv fn keep(n: u64, mut into: Vec<Vec<u8>>) {
+    for i in 0..n {
+        let v: Vec<u8> = Vec.with_capacity(1024)
+        v.push((i & 255).to_u8())
+        into.push(move v)
+    }
+}
+/// `n` blocks of 264 bytes, each gone before the next.
+@inline(never)
+priv fn churn(n: u64) -> u64 {
+    let sum = 0u64
+    for i in 0..n {
+        let v: Vec<u8> = Vec.with_capacity(256)
+        v.push((i & 127).to_u8())
+        sum += std.u64.black_box(v[0].to_u64())
+    }
+    sum
+}
+/// `n` boxes of 16 bytes.
+@inline(never)
+priv fn boxes(n: u64) -> Vec<Box<Leaf>> {
+    let all: Vec<Box<Leaf>> = Vec.with_capacity(n)
+    for i in 0..n { all.push(Box.new(Leaf { a: i, b: i * 2 })) }
+    all
+}
+/// One of 1 MiB, from the C library.
+@inline(never)
+priv fn large() -> Vec<u8> { Vec.with_capacity(1048576) }
+/// A text that grows and moves as it does.
+@inline(never)
+priv fn grow(n: u64) -> str {
+    let s = ""
+    for i in 0..n { s.push("line $i\n") }
+    s
+}
+/// Work for a thread: 40 blocks of 520 bytes that go to whoever joins it.
+@inline(never)
+priv fn part(k: u64) -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = Vec.with_capacity(40)
+    for i in 0..40 {
+        let v: Vec<u8> = Vec.with_capacity(512)
+        v.push(((i + k) & 255).to_u8())
+        all.push(move v)
+    }
+    all
+}
+
+@inline(never)
+priv fn gone(move parts: Vec<Vec<Vec<u8>>>, move l: Vec<u8>) -> u64 { std.u64.black_box(parts.len() + l.len()) }
+
+/// One block of each of the 15 sizes that the lists have: 32, 64, 72, 104, 136, 200, 264, 392, 520, 776, 1032, 1544, 2056, 3080 and 4104 bytes.
+@inline(never)
+priv fn sizes() -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = Vec.with_capacity(15)
+    for n in [24u64, 56, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096] { all.push(Vec.with_capacity(n)) }
+    all
+}
+/// `n` blocks of 32 bytes and `n` of 64.
+@inline(never)
+priv fn small(n: u64) -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = Vec.with_capacity(2 * n)
+    for _ in 0..n { all.push(Vec.with_capacity(24)); all.push(Vec.with_capacity(56)) }
+    all
+}
+/// Work for a thread again: 700 boxes that another one lets go of.
+@inline(never)
+priv fn share(k: u64) -> Vec<Box<Leaf>> {
+    let all: Vec<Box<Leaf>> = Vec.with_capacity(700)
+    for i in 0..700 { all.push(Box.new(Leaf { a: i, b: k })) }
+    all
+}
+/// Calls itself `n` times, so that its stack comes to pages that aren't there yet.
+@inline(never)
+priv fn deep(n: u64) -> u64 { if n == 0 { 0 } else { std.u64.black_box(deep(n - 1)) + 1 } }
+@inline(never)
+priv fn over(move a: Vec<Box<Leaf>>) -> u64 { std.u64.black_box(a.len()) }
+@inline(never)
+priv fn done(move a: Vec<Vec<u8>>) -> u64 { std.u64.black_box(a.len()) }
+
+priv fn step(name: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("ready $name")
+    let line = std.bytes.Bytes.with_capacity(16)
+    let _ = try { std.sys.Stdio.read_in(mut line)? } catch { _ => 0 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.tasks.PoolTasks } {
+        let kept: Vec<Vec<u8>> = Vec.with_capacity(256)
+        step("keep")
+        keep(100, mut kept)
+        step("churn")
+        let c = churn(1000)
+        step("boxes")
+        let b = boxes(500)
+        step("large")
+        let l = large()
+        step("grow")
+        let g = grow(2000)
+        // Freed and taken again while there is one thread.
+        step("aside")
+        let m = over(boxes(12000)) + deep(20000)
+        let e = boxes(9000)
+        step("threads")
+        let ks: Vec<u64> = [k for k in 0..8]
+        let parts = std.tasks.par_map(ks.view_of(), part)
+        step("free")
+        let got = parts.len()
+        gone(move parts, move l)
+        m += over(move e)
+        // More than the lists hold, so that blocks go back to their slabs and come from there again.
+        step("many")
+        m += over(boxes(10000)) + over(boxes(9000)) + done(small(3000)) + done(small(2500))
+        step("sizes")
+        let z = sizes()
+        step("share")
+        let shared = std.tasks.par_map(ks.view_of(), share)
+        for s in move shared { m += over(move s) }
+        step("end")
+        std.sys.Stdio.eprintln("${kept.len()} $c ${b.len()} ${b[7].get().b} ${g.len()} $got $m ${z.len()}")
+        0
+    }
+}
