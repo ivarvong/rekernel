@@ -167,9 +167,12 @@ export class Calls {
 		if (ev !== 1) return;
 		const pc = this.#num(32) - 4, sp = this.#num(31), list = this.#open.get(this.#tid) ?? [];
 		this.#open.set(this.#tid, list);
-		const top = list[list.length - 1];
-		if (top?.again && top.pc === pc && top.sp === sp) { top.again = false; return; } // the kernel runs it again: one call
 		const nr = i32(this.#reg(8)), spec = SPEC.get(nr), args = [0, 1, 2, 3, 4, 5].map((i) => this.#reg(i));
+		// A handler runs below what it interrupted, or on a stack of its own. So whoever calls from the same place on the stack is back in the program itself.
+		for (let top; (top = list[list.length - 1]) && top.sp === sp;) {
+			if (top.again && top.pc === pc && args.every((v, i) => v === top!.c.args[i])) { top.again = false; return; } // the kernel runs it again: one call
+			list.pop(); this.#never(top); // a handler jumped out of it: siglongjmp()
+		}
 		const c: Call = { name: spec?.name ?? `call_${nr}`, nr, at: icount - 1, end: icount, t: this.#now(), done: -1, tid: this.#tid, tgid: this.#tgid, args, paths: [], files: [], given: [], got: [], cut: 0, noData: !spec, restarted: 0 };
 		const o: Open = { c, spec, pc, sp, want: this.#want, late: [], names: [], ns: args.map(Number), room: this.#u8.length, len: 0 };
 		if (nr === 139) { this.#finish(o); return; } // rt_sigreturn goes back to where the signal came

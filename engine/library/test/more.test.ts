@@ -12,6 +12,15 @@ import { boot, busy, one, state } from "./help.ts";
 
 const quick = { machines: { m: { run: "echo up; while read x; do echo $x; done" } } };
 
+test("a machine that ended by itself, alone in its world, ends in the replay, too, and what comes after it is the same", async () => {
+	const spec = { machines: { m: { run: "sleep 0.01; poweroff -f" } } }, w = await boot({ ...spec, seed: 7 });
+	assert.equal((await w.run({ for: "5s" })).why, "ended");
+	const a = await replay(await w.recipe(), spec); assert.deepEqual(a.events, w.events); assert.equal(a.events.at(-1)!.type, "end");
+	await w.powerCut("m"); await w.run({ for: "5ms" });
+	const b = await replay(await w.recipe(), spec); assert.deepEqual(b.events, w.events);
+	for (const x of [w, a, b]) await x.dispose();
+});
+
 describe("rewind", { concurrency: 3 }, () => {
 	for (const [name, spec] of [["one machine", one()], ["two machines", busy()]] as const) test(`into the past of a branch, of a loaded snapshot, and the middle of an exec: ${name}`, async () => {
 		const m = name === "one machine" ? "m" : "server", w = await boot({ ...spec, seed: 11 }), was: [number, string][] = [];

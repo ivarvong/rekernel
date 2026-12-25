@@ -130,7 +130,7 @@ export interface RunOptions {
 }
 
 /** One thing that the caller did to a world. `insns`: how far its machines were, to notice a replay that isn't one. */
-type Step = { at: number; insns: number } & (
+type Step = { at: number; insns: number; /** Its only machine had ended. */ ended?: true } & (
 	| { do: "input"; machine: string; when: number; data: string }
 	| { do: "power"; machine: string; when: number | null; mode: PowerMode }
 	| { do: "partition"; a: string[]; b: string[]; oneWay: boolean }
@@ -140,7 +140,7 @@ type Step = { at: number; insns: number } & (
 	| { do: "snapshot"; /** It wasn't to be had. Asking took time all the same. */ refused?: true }
 	| { do: "branch"; seed?: string; network?: Network; faults?: Record<string, Faults> });
 /** A run, as data that JSON can hold: with the same machines, replay() makes the same one. `t`: where it ends. `steps`: what was done to the world, in a form that can change in any version. */
-export interface Recipe { readonly rekernel: number; readonly kernel: string; readonly machines: string; readonly seed: string; readonly steps: readonly unknown[]; readonly t: number; readonly digest: string }
+export interface Recipe { readonly rekernel: number; readonly kernel: string; readonly machines: string; readonly seed: string; readonly steps: readonly unknown[]; readonly t: number; readonly ended?: true; readonly digest: string }
 
 /** run() of a world that your computer failed: out of memory, say. It says nothing about the software in it. */
 export { HostFailure } from "../../machine/src/machine.ts";
@@ -692,7 +692,9 @@ export class World {
 
 	// ---- acting -----------------------------------------------------------------------------------------------------------------------
 
-	#mark(): { at: number; insns: number } { return { at: this.t, insns: this.#insns() }; }
+	#mark(): { at: number; insns: number; ended?: true } { return { at: this.t, insns: this.#insns(), ...this.#ended() }; }
+	/** A machine on its own ends without time going on, so a replay that goes on to that moment stops before the end. It has to be told. */
+	#ended(): { ended?: true } { return this.#b.names.length === 1 && this.#core.state.get(this.#b.names[0]!)!.exit ? { ended: true } : {}; }
 	#known(...names: string[]): void { for (const n of names) if (!this.#b.names.includes(n)) throw new Error(`no machine ${JSON.stringify(n)}: there are ${this.#b.names.join(", ")}`); }
 	/** @internal */ async apply(s: Step): Promise<void> {
 		if (this.#going) throw new Error(BUSY);
@@ -818,7 +820,7 @@ export class World {
 		this.#latest = s;
 	}
 	/** This run so far, as data that JSON can hold: `replay(recipe, machines)` makes it again, in another process and on another computer. */
-	async recipe(): Promise<Recipe> { return { rekernel: RUN, kernel: this.#b.on, machines: this.#b.id, seed: this.#boot, steps: structuredClone(this.#steps), t: this.t, digest: await this.digest() }; }
+	async recipe(): Promise<Recipe> { return { rekernel: RUN, kernel: this.#b.on, machines: this.#b.id, seed: this.#boot, steps: structuredClone(this.#steps), t: this.t, ...this.#ended(), digest: await this.digest() }; }
 	/** @internal */ static async replay(r: Recipe, spec: WorldSpec, kernel: Kernel, o: { until?: Time; watch?: Watch } = {}): Promise<World> {
 		known("replay", o, "replay()");
 		const b = await build(spec, kernel);
@@ -829,18 +831,19 @@ export class World {
 		const until = o.until === undefined ? r.t : ns(o.until), whole = o.until === undefined || until > r.t, w = await World.boot({ ...spec, watch: o.watch ?? spec.watch }, kernel, r.seed);
 		const end = await w.#play(r.steps as Step[], Math.min(until, r.t), whole);
 		if (!whole) return end;
+		await end.#to(r.t, r.ended);
 		const other = end.t !== r.t ? `it stands at ${show(end.t)}, not at ${show(r.t)}` : (await end.digest()) !== r.digest ? "it ends in another state" : "";
 		if (other) throw new Mismatch(`this isn't the run that the recipe describes: ${other}. The recipe was changed, or this is a bug in rekernel, or a computer that computes wrongly`);
 		if (until > r.t) await end.#to(until);
 		return end;
 	}
-	async #to(t: number): Promise<void> { while (this.t < t) { const s = await this.#go(t, undefined, () => null); if (s && s.why === "ended") break; } }
+	async #to(t: number, ended?: true): Promise<void> { while (this.t < t || (ended && !this.#ended().ended && this.t === t)) { const s = await this.#go(this.t < t ? t : t + 1, undefined, () => null); if (s && s.why === "ended") break; } }
 	/** Do `steps` again, each at its moment, and run up to `until`. `all`: also those of that very moment. Answers with the world that stands there: a branch is another one. */
 	async #play(steps: Step[], until: number, all = false): Promise<World> {
 		let w: World = this;
 		for (const [i, s] of steps.entries()) {
 			if (s.at > until || (s.at === until && !all)) break;
-			await w.#to(s.at);
+			await w.#to(s.at, s.ended);
 			if (w.#insns() !== s.insns) throw new Mismatch(`the replay parted from the recording before step ${i + 1} (${s.do}), at ${show(s.at)}: ${w.#insns()} instructions, not ${s.insns}. That is a bug in rekernel, or a computer that computes wrongly`);
 			if (s.do === "snapshot") {
 				const got = await w.snapshot().catch((e: unknown) => { if (e instanceof SnapshotRefused) return null; throw e; });
