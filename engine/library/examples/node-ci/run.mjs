@@ -14,7 +14,7 @@ import "node:stream/promises";
 import "node:test";
 import "node:test/reporters";
 import "node:timers/promises";
-import "node:url";
+import { pathToFileURL } from "node:url";
 
 const { emitWarning } = process;
 process.emitWarning = () => {};
@@ -32,4 +32,4 @@ readSync(openSync("/dev/urandom"), luck);
 setFlagsFromString(`--random-seed=${1 + (luck.readUInt32LE() >>> 2)}`);
 
 process.argv.splice(1, process.argv.length, file);
-await import(`file://${file}`);
+await import(pathToFileURL(file));

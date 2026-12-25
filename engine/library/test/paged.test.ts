@@ -46,6 +46,11 @@ test("a snapshot in parts goes on as the snapshot does, and what isn't right is 
 	await assert.rejects(loadSnapshot(head, spec), Mismatch);
 	await assert.rejects(loadSnapshot({ head: s.encode(), memory: lazy.memory }, spec), Mismatch);
 });
+test("a reader may leave zeros out: what was read before doesn't show there", async () => {
+	const holes: Paged = { length: image.length, id, read(o, into) { for (let i = 0; i < into.length; i += 4096) { const b = image.subarray(o + i, o + Math.min(i + 4096, into.length)); if (b.some((x) => x)) into.set(b, i); } } };
+	const look = "md5sum /data/a; dd if=/dev/wda bs=65536 skip=8000 count=32 2>/dev/null | md5sum", run = async (disk: Uint8Array | Paged): Promise<string> => { await using w = await boot({ machines: { m: { disk } }, seed: 3 }); return (await w.exec("m", look)).output; };
+	assert.equal(await run(holes), await run(image));
+});
 test("what a Paged reads isn't checked against its id, but a run that read something else has another digest", async () => {
 	const run = async (disk: Paged): Promise<string> => { await using w = await boot({ machines: { m: { disk } }, seed: 3 }); await w.exec("m", work); return await w.digest(); };
 	const right = await run(counted(image, id)), at = (needle: string): number => Buffer.from(image.buffer, image.byteOffset, image.length).indexOf(needle), wrong = (o: number): Paged => { const b = image.slice(); b[o]! ^= 1; return counted(b, id); };

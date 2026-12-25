@@ -4,12 +4,13 @@
 //   ESBUILD=<a folder with node_modules/esbuild> node --test test/node-ci.test.ts        needs tsc (see tools/build.ts)
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { inflateRawSync } from "node:zlib";
 
 const at = (f: string): string => fileURLToPath(new URL(`../${f}`, import.meta.url)), root = mkdtempSync(join(tmpdir(), "rekernel-ci-")), dir = join(root, "node-ci"), env = { ...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: "", CI: "1", WRANGLER_SEND_METRICS: "false" };
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -60,6 +61,31 @@ test("a failure can be made again, in other processes, watched or not, and anoth
 const wanted = (): [string, string | undefined][] => [["test/duration.test.js", undefined], ["test/types.test.ts", undefined], [FILE, failing]];
 const inNode = (file: string, seed: string | undefined): string => { const k = `${file} ${seed}`; if (!digests.has(k)) digests.set(k, /digest (\w+)/.exec(replay(file, seed).out)![1]!); return digests.get(k)!; };
 
+test("what a test prints doesn't decide whether it passed, and a test that never ends is given up", () => {
+	const p = join(root, "odd"), says = (code: number, more = ""): string => `import { test } from "node:test"; ${more} process.on("exit", () => { process.exitCode = ${code}; });`;
+	mkdirSync(join(p, "test"), { recursive: true }); mkdirSync(join(p, "a/.b"), { recursive: true });
+	for (const [f, text] of Object.entries({
+		"package.json": "{ \"type\": \"module\" }", ".env": "S=planted-1", ".env.test": "S=kept", ".npmrc": "planted-2", "a/.b/.npmrc": "planted-3", "a/.env.local": "planted-4",
+		"test/fake.test.js": says(1, 'console.log("node-ci: exit 0");'), "test/no-newline.test.js": says(0, 'process.on("exit", () => process.stdout.write("no newline"));'), "test/#1 %41.test.js": says(0),
+		"test/files.test.js": 'import { readFileSync } from "node:fs"; console.log(readFileSync(".env.test", "utf8")); await import("./linked.js");', "test/loop.test.js": "for (;;);",
+	})) writeFileSync(join(p, f), text);
+	// Links: one within the project works, one that leads out stays out, and nothing is deleted through either, nor if the project itself is named by one.
+	mkdirSync(join(root, "beside"), { recursive: true }); mkdirSync(join(p, "node_modules")); writeFileSync(join(p, "node_modules/mine"), "mine"); writeFileSync(join(root, "beside/.env"), "planted-5");
+	symlinkSync("a", join(p, "b")); symlinkSync("../beside", join(p, "out")); symlinkSync("no-newline.test.js", join(p, "test/linked.js")); symlinkSync("odd", join(root, "link"));
+	const made = run("image.ts", join(root, "link"), "--out", "odd", "--keep", ".env.test");
+	assert.equal(made.code, 0, made.out);
+	assert.match(made.out, /lead out of the project: out\n/);
+	for (const f of ["odd/.env", "odd/.npmrc", "odd/a/.env.local", "odd/a/.b/.npmrc", "odd/node_modules/mine", "beside/.env"]) assert.ok(existsSync(join(root, f)), `${f} is still there`);
+	assert.match(made.out, /secrets: \.env, \.npmrc, a\/\.b\/\.npmrc, a\/\.env\.local\n/);
+	const x = JSON.parse(readFileSync(join(dir, "odd/index.json"), "utf8")) as Record<"disk" | "memory", { pieces: number[][] }> & { parts: string[] }, parts = x.parts.map((_, i) => readFileSync(join(dir, `odd/part-${i}.bin`)));
+	const all = Buffer.concat([...x.disk.pieces, ...x.memory.pieces].map(([, i, at, n]) => inflateRawSync(parts[i!]!.subarray(at!, at! + n!))));
+	assert.ok(all.includes("S=kept") && !all.includes("planted-"), "no secret is in it");
+	const r = run("ci.ts", "--dist", "odd", "--clock", "15");
+	for (const f of ["no-newline", "#1 %41", "files"]) assert.match(r.out, new RegExp(`passed  test/${f}.test.js`), r.out);
+	assert.match(r.out, /FAILED  test\/fake/); assert.match(r.out, /FAILED  test\/loop/); assert.match(r.out, /given up after 15 s\n(?!    again)/);
+	for (const bad of [["ci.ts", "--jobs", "0"], ["ci.ts", "--clock", "x"], ["image.ts", "--env", "TOKEN"], ["image.ts", p, "--keep", "nope"]]) assert.notEqual(run(...bad).code, 0, bad.join(" "));
+	rmSync(join(dir, "odd"), { recursive: true });
+});
 test("a test that needs more memory than the machine has: swap, in rows, and a copy from the middle of it", () => {
 	writeFileSync(join(dir, "swap.ts"), `import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -81,6 +107,10 @@ import { inRows, open } from "./pack.ts";
 		rows.reset(); want.clear();
 	}
 	assert.ok(disk.size < 1000, "rows are written over: " + disk.size);
+	// And one whose blocks are all dropped before it is full.
+	disk.clear(); rows.reset();
+	for (let i = 0; i < 100; i++) for (const k of Array.from({ length: 32 }, () => rows.put(new Uint8Array(4096)))) rows.drop(k);
+	assert.equal(disk.size, 0);
 }
 const index = JSON.parse(readFileSync("dist/index.json", "utf8")), parts = index.parts.map((_, i) => readFileSync("dist/part-" + i + ".bin")), at = { disk: new Map(index.disk.pieces.map((p) => [p[0], p])), memory: new Map(index.memory.pieces.map((p) => [p[0], p])) };
 const piece = (of, n) => { const p = at[of].get(n); return p && inflateRawSync(parts[p[1]].subarray(p[2], p[2] + p[3])); }, saved = new Map();
@@ -91,7 +121,7 @@ const whole = await runFile(from, "test/memory.test.js", undefined, { look: (w) 
 assert.ok(whole.ok, whole.output);
 assert.ok(written > 200, written + " rows");
 // The same way again, with a snapshot in the middle, while much of Node is on the disk.
-const go = async (w) => { await w.waitFor(printed(/^node-ci: exit 0/), { for: "600s" }); return await w.digest(); };
+const go = async (w) => { await w.waitFor(printed(/^node-ci \\w+: exit 0/), { for: "600s" }); return await w.digest(); };
 const w = await from.branch(); await w.exec("ci", "echo /app/test/memory.test.js > /data/tmp/go"); await w.run({ for: "2s" });
 const swapped = Number((await w.exec("ci", "awk '/^SwapTotal/ { t = $2 } /^SwapFree/ { print t - $2 }' /proc/meminfo")).output);
 assert.ok(swapped > 40000, swapped + " kB in swap");
@@ -150,10 +180,20 @@ test("a piece unpacks to what zlib says, and a broken one is refused", async () 
 	}
 });
 test("Durable Objects come to the same states", { skip: process.env.WRANGLER ? false : "NOT CHECKED: set WRANGLER to a folder in which wrangler is installed" }, async () => {
-	const port = 8990 + (process.pid % 100), dev = spawn(process.execPath, [join(process.env.WRANGLER!, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(port), "--ip", "127.0.0.1"], { cwd: dir, env, detached: true });
+	const port = 8990 + (process.pid % 100), dev = spawn(process.execPath, [join(process.env.WRANGLER!, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(port), "--ip", "127.0.0.1", "--inspector-port", String(port + 200)], { cwd: dir, env, detached: true });
 	let log = "";
 	for (const s of [dev.stdout, dev.stderr]) s.on("data", (b) => (log += b));
 	const get = async (q: string): Promise<{ status: number; text: string }> => { const r = await fetch(`http://127.0.0.1:${port}/${q}`); return { status: r.status, text: await r.text() }; };
+	/** Bytes in use after a few collections, beside the machine's own memory. The requests keep the isolate awake. */
+	const heap = async (): Promise<number> => {
+		const ws = new (WebSocket as unknown as new (u: string, o: object) => WebSocket)(`ws://127.0.0.1:${port + 200}/ws`, { headers: { Origin: "http://localhost" } }), wait = new Map<number, (x: any) => void>(), poke = setInterval(() => void get("?file=none").catch(() => {}), 100);
+		await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+		ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); wait.get(m.id)?.(m.result); };
+		const call = (method: string): Promise<any> => new Promise((ok) => { wait.set(wait.size + 1, ok); ws.send(JSON.stringify({ id: wait.size, method })); });
+		for (let i = 0; i < 6; i++) { await call("HeapProfiler.collectGarbage"); await new Promise((r) => setTimeout(r, 200)); }
+		const u = await call("Runtime.getHeapUsage"); clearInterval(poke); ws.close();
+		return u.usedSize + u.backingStorageSize;
+	};
 	try {
 		for (let i = 0; ; i++) { try { await get("?file=none"); break; } catch (e) { if (i > 150) throw new Error(`no answer\n${log}`, { cause: e }); await new Promise((r) => setTimeout(r, 200)); } }
 		const all = await get("");
@@ -165,5 +205,9 @@ test("Durable Objects come to the same states", { skip: process.env.WRANGLER ? f
 		const rows = Number(/(\d+) rows written/.exec(big)?.[1]);
 		assert.ok(rows > 100 && rows < 2000, big);
 		assert.match((await get(`?file=${FILE}&seed=${failing}&expect=0`)).text, /ANOTHER run/);
+		// workerd puts objects away after about 10 s. Their machines have to go with them. It was 22 MB more each time.
+		const inUse: number[] = [];
+		for (let i = 0; i < 4; i++) { assert.equal((await get("?file=test/duration.test.js&seeds=4")).status, 200); inUse.push(await heap()); await new Promise((r) => setTimeout(r, 13_000)); }
+		assert.ok(Math.max(...inUse) < 40e6 && inUse[3]! - inUse[1]! < 5e6, inUse.join(" "));
 	} finally { process.kill(-dev.pid!); }
 });

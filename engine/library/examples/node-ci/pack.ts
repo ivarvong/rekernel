@@ -43,7 +43,7 @@ export function inRows(save: (row: number, bytes: Uint8Array<ArrayBuffer>) => vo
 	const forget = (n: number): void => { const b = kept.get(n); if (b) { kept.delete(n); free(b.buffer); } };
 	return {
 		put(block) {
-			if (used === ROW) { save(row, now); row = empty.pop() ?? next++; used = 0; live.set(row, 0); }
+			if (used === ROW) { if (live.get(row)) { save(row, now); row = empty.pop() ?? next++; } used = 0; live.set(row, 0); } // if nothing in it is needed any more, it is filled again
 			now.set(block, used * BLOCK);
 			live.set(row, (live.get(row) ?? 0) + 1);
 			return row * ROW + used++;

@@ -87,8 +87,8 @@ export class Disk {
 				let m = n;
 				while (done + m < dst.length && !map.has(b + Math.ceil((o + m) / BS))) m = Math.min(m + BS, dst.length - done);
 				const have = Math.max(0, Math.min(m, base.length - at));
+				dst.fill(0, done, done + m); // a reader may leave holes as they are, and `dst` may be a buffer that was used before
 				if (have) base.read(at, dst.subarray(done, done + have));
-				dst.fill(0, done + have, done + m);
 				done += m;
 				continue;
 			} else {

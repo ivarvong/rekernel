@@ -6,23 +6,25 @@
 //                                  --flags="..."  for Node, such as --flags=--expose-gc
 //                                  --jit          compile hot code of the tests: for long computing, and not in a Worker
 //                                  --env A=b      a variable for the tests, as often as you like
+//                                  --keep .env.test  a file that would be left out: .env*, .dev.vars*, .npmrc, .yarnrc.yml and .netrc are, since they may hold secrets
 //                                  --update       take the newest Node that Alpine has, and write node.lock.json again
 //                                  --root r.tar   another arm64 root with Node in it, from docker export, in place of Alpine's
 //                                  --out dist
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { deflateRawSync, gunzipSync } from "node:zlib";
 import { type Paged, boot } from "rekernel";
 import { machine, ready } from "./machine.ts";
 import { type Index, PIECE, type Packed, paged } from "./pack.ts";
 
-const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { memory: { type: "string", default: "64" }, swap: { type: "string", default: "512" }, flags: { type: "string", default: "" }, jit: { type: "boolean", default: false }, env: { type: "string", multiple: true, default: [] }, update: { type: "boolean", default: false }, root: { type: "string" }, out: { type: "string", default: "dist" } } });
+const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { memory: { type: "string", default: "64" }, swap: { type: "string", default: "512" }, flags: { type: "string", default: "" }, jit: { type: "boolean", default: false }, env: { type: "string", multiple: true, default: [] }, keep: { type: "string", multiple: true, default: [] }, update: { type: "boolean", default: false }, root: { type: "string" }, out: { type: "string", default: "dist" } } });
 const here = import.meta.dirname; if (!existsSync(resolve(positionals[0] ?? here))) { console.error(`There is no ${positionals[0]}`); process.exit(1); }
-const project = resolve(positionals[0] ?? join(here, "project")), out = resolve(o.out!);
+const project = realpathSync(resolve(positionals[0] ?? join(here, "project"))), out = resolve(o.out!);
+for (const x of o.env!) if (!/^[^=]+=/.test(x)) { console.error(`--env ${x}: it takes NAME=value`); process.exit(1); }
 const env = Object.fromEntries(o.env!.map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)]));
 const hash = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 /** Something that you can put right, without a stack. */
@@ -107,7 +109,14 @@ async function nodeRoot(): Promise<Uint8Array> {
 // ---- the project, with its packages from npm ----------------------------------------------------------------------------------------------
 
 const work = mkdtempSync(join(tmpdir(), "node-ci-")), app = join(work, "app");
-cpSync(project, app, { recursive: true, filter: (f) => !/^(node_modules|\.git)$/.test(basename(f)) });
+process.on("exit", () => rmSync(work, { recursive: true, force: true })); // it has the secrets too, also when this stops early
+// Links stay as they are. Followed, one would lead from the copy back into your own folder, where npm and the lines below delete things.
+cpSync(project, app, { recursive: true, verbatimSymlinks: true, filter: (f) => !/^(node_modules|\.git)$/.test(basename(f)) });
+/** All files and links of the copy, without going through a link. */
+const walk = (at = ""): { f: string; link: boolean }[] => readdirSync(join(app, at), { withFileTypes: true }).flatMap((e) => { const f = at ? `${at}/${e.name}` : e.name; return e.name === "node_modules" ? [] : e.isDirectory() ? [{ f, link: false }, ...walk(f)] : [{ f, link: e.isSymbolicLink() }]; });
+const outside = walk().filter(({ f, link }) => { if (!link) return false; const to = readlinkSync(join(app, f)); return isAbsolute(to) || !(resolve(dirname(join(app, f)), to) + sep).startsWith(app + sep); }).map((x) => x.f).sort();
+for (const f of outside) rmSync(join(app, f));
+if (outside.length) say(`left out, since these links lead out of the project: ${outside.join(", ")}`);
 let packages = 0, notRun: string[] = [];
 if (existsSync(join(app, "package-lock.json"))) {
 	// npm checks every package against the lock file's sha512. Install scripts would run on this computer, and not in the machine: so none do.
@@ -115,12 +124,16 @@ if (existsSync(join(app, "package-lock.json"))) {
 	const list = Object.entries((JSON.parse(readFileSync(join(app, "package-lock.json"), "utf8")) as { packages: Record<string, { hasInstallScript?: boolean }> }).packages).filter(([k]) => k && existsSync(join(app, k)));
 	packages = list.length; notRun = list.filter(([, p]) => p.hasInstallScript).map(([k]) => k.replace(/^.*node_modules\//, ""));
 } else if (existsSync(join(app, "package.json")) && Object.keys((JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as { dependencies?: object }).dependencies ?? {}).length) stop(`${project} has dependencies and no package-lock.json. The lock file is what they are checked against: run npm install there first`);
+// Not before npm, which may need them. Whoever gets dist/ gets all that is in it.
+const secret = walk().map((x) => x.f).filter((f) => /(^|\/)(\.env[^/]*|\.dev\.vars[^/]*|\.npmrc|\.yarnrc\.yml|\.netrc)$/i.test(f)).sort(), left = secret.filter((f) => !o.keep!.includes(f));
+for (const f of o.keep!) if (!secret.includes(f)) stop(`--keep ${f}: there is no such file, or it isn't left out anyway`);
+for (const f of left) rmSync(join(app, f), { recursive: true, force: true });
+if (left.length) say(`left out, since they may hold secrets: ${left.join(", ")}`);
 const files = globSync("**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts}", { cwd: app, exclude: (f) => /(^|[/\\])node_modules$/.test(String(f)) }).map((f) => f.replaceAll("\\", "/")).sort();
 if (!files.length) stop(`There are no test files (*.test.js and the like) in ${project}`);
 mkdirSync(join(work, "ci")); for (const f of ["run.mjs", "empty.mjs"]) cpSync(join(here, f), join(work, "ci", f));
 say(`test files: ${files.length}, packages: ${packages}${notRun.length ? `, and install scripts not run: ${notRun.join(", ")}` : ""}`);
 const own = tar(work);
-rmSync(work, { recursive: true });
 
 // ---- a machine copies all of it to its disk, so nothing here needs root or an ext4 tool ---------------------------------------------------------
 

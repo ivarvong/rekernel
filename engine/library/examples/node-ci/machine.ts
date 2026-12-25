@@ -2,13 +2,15 @@
 // The machine that runs the tests, the same in Node, in a Durable Object and in a browser.
 import { type Faults, type Paged, type Snapshot, type Watch, type World, NotReached, boot, defineWorld, printed } from "rekernel";
 
+/** What the machine says when Node is over: on a line of its own, and in words that no test prints by chance. */
+const OVER = "node-ci 5d0c3b7e91: exit ";
 // Runs at boot. /data is the disk that image.ts made.
 const up = `cd /data
 mount -t proc proc proc; mount -t devtmpfs dev dev; mount -t tmpfs -o mode=1777 tmpfs tmp
 mkfifo tmp/go
 export HOME=/root PATH=/usr/local/bin:/usr/bin:/bin NODE_ENV=test CI=true
 chroot . /bin/sh -c 'cd /app && exec node $NODE_CI_FLAGS /ci/run.mjs' 2>&1
-echo "node-ci: exit $?"
+printf "\\n${OVER}%s\\n" $?
 `;
 
 export interface Settings { /** MiB. 64 is enough for a small project, and fits into a Durable Object. */ memory?: number; /** For Node. */ flags?: string; env?: Record<string, string>; /** Compile hot code: faster at long computing, and not possible in a Worker. */ jit?: boolean }
@@ -37,19 +39,29 @@ export async function ready(spec: ReturnType<typeof machine>, swap = 512): Promi
 }
 
 let last: World | undefined;
-export interface Result { file: string; seed?: string; ok: boolean; /** What the tests printed. */ output: string; /** Virtual time that the file took, in ms. */ ms: number; /** Of the whole machine at the end. Equal digests, equal runs. */ digest: string }
-/** Run one test file in a copy of the machine. With a `seed`, it meets pauses and random numbers of its own. The same file and seed give the same result, always. `look`: gets the machine before it starts. */
-export async function runFile(from: Snapshot, file: string, seed?: string, o: { watch?: Watch; look?: (w: World) => void } = {}): Promise<Result> {
-	// The machine of the last file gives its memory to this one's: in a Durable Object there is no room for two.
+export interface Result { file: string; seed?: string; ok: boolean; /** What the tests printed. */ output: string; /** Virtual time that the file took, in ms. */ ms: number; /** Of the whole machine at the end. Equal digests, equal runs. */ digest: string; /** It was given up by the clock of this computer, so it is no run that can be made again. */ late: boolean }
+/** Run one test file in a copy of the machine. With a `seed`, it meets pauses and random numbers of its own. The same file and seed give the same result, always. `look`: gets the machine before it starts. `seconds`: of this computer's clock, after which the file is given up. An endless loop would take most of an hour to 600 s of its own time. */
+export async function runFile(from: Snapshot, file: string, seed?: string, o: { watch?: Watch; look?: (w: World) => void; seconds?: number } = {}): Promise<Result> {
+	// One machine gives its memory to the next: in a Durable Object there is no room for two.
 	const into = last; last = undefined;
 	const w = await from.branch({ ...(seed === undefined ? {} : { seed, faults: PAUSES }), watch: o.watch, ...(into ? { into } : {}) });
-	const lines: string[] = [], began = w.t;
-	let code = -1;
-	w.on("output", (e) => { const m = /^node-ci: exit (\d+)$/.exec(e.text); if (m) code = Number(m[1]); else lines.push(e.text); });
-	o.look?.(w);
-	// The date goes on by two hours, since OpenSSL draws new random numbers only if an hour has passed.
-	await w.exec("ci", `date -s @$(($(date +%s) + 7200)) > /dev/null; echo '/app/${file.replaceAll("'", "'\\''")}' > /data/tmp/go`);
-	if (code < 0) try { await w.waitFor(printed(/^node-ci: exit /), { for: "600s" }); } catch (e) { if (!(e instanceof NotReached)) throw e; lines.push("node-ci: not finished after 600 s of virtual time"); }
-	last = w;
-	return { file, seed, ok: code === 0, output: lines.join("\n"), ms: Math.round((w.t - began) / 1e6), digest: await w.digest() };
+	const lines: string[] = [], began = w.t, given = new AbortController(), timer = o.seconds ? setTimeout(() => given.abort(), o.seconds * 1000) : undefined, { signal } = given;
+	let code = -1, late = false;
+	try {
+		w.on("output", (e) => { if (e.text.startsWith(OVER)) code = Number(e.text.slice(OVER.length)); else lines.push(e.text); });
+		o.look?.(w);
+		try {
+			// The date goes on by two hours, since OpenSSL draws new random numbers only if an hour has passed.
+			await w.exec("ci", `date -s @$(($(date +%s) + 7200)) > /dev/null; echo '/app/${file.replaceAll("'", "'\\''")}' > /data/tmp/go`, { signal });
+			if (code < 0) await w.waitFor((e) => e.type === "output" && e.text.startsWith(OVER), { for: "600s", signal });
+		} catch (e) {
+			late = signal.aborted;
+			if (!late && !(e instanceof NotReached)) throw e;
+			lines.push(late ? `node-ci: given up after ${o.seconds} s` : "node-ci: not finished after 600 s of virtual time");
+		}
+		const result: Result = { file, seed, ok: code === 0, output: lines.join("\n").trimEnd(), ms: Math.round((w.t - began) / 1e6), digest: await w.digest(), late };
+		// The used machine ends here, in the object that ran it. workerd never let go of one that another object ended. What stays is a machine that hasn't run.
+		last = await from.branch({ into: w });
+		return result;
+	} catch (e) { await w.dispose(); throw e; } finally { clearTimeout(timer); }
 }
