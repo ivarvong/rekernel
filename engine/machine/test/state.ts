@@ -75,7 +75,7 @@ await row("a restored world is the one that was captured", async () => {
 		for (let p = 0; p * 4096 < m.u8.length && same; p++) {
 			const i = at.get(p), page = m.u8.subarray(p * 4096, (p + 1) * 4096);
 			// But for the words in which the host tells the kernel when to stop next.
-			same = i === undefined ? page.every((v) => v === 0) : page.reduce((n, v, q) => n + +(v !== x.data[i * 4096 + q]), 0) <= 8;
+			same = i === undefined ? page.every((v) => v === 0) : page.reduce((n, v, q) => n + +(v !== (x.data as Uint8Array)[i * 4096 + q]), 0) <= 8;
 		}
 		parts.push([`${k}'s memory`, same], [`${k}'s devices`, a.nodes[k]!.dev === b.nodes[k]!.dev], [`${k}'s clock`, a.nodes[k]!.vtime === b.nodes[k]!.vtime && a.nodes[k]!.icount === b.nodes[k]!.icount]);
 	}

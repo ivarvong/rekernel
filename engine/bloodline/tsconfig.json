@@ -1,1 +1,1 @@
-{ "extends": "../library/tsconfig.json", "include": ["src", "test", "examples", "tools"], "exclude": [] }
+{ "extends": "../library/tsconfig.json", "include": ["src", "test", "examples", "tools", "../library/src/kernel.d.ts"], "exclude": [] }
