@@ -12,6 +12,7 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <sched.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -135,6 +136,8 @@ static int stays(void *_) { chdir("/tmp"); which_ = open("/box", O_RDONLY); step
 static int kid(int (*f)(void *), const void *arg, int flags) { return clone(f, (char *)malloc(65536) + 65536, flags | SIGCHLD, (void *)arg); }
 static int *late_, flags_; static void *slow(void *_) { waitpid(clone(moves, (char *)malloc(65536) + 65536, CLONE_VM | CLONE_VFORK | CLONE_PARENT_SETTID | flags_ | SIGCHLD, ".", late_), 0, 0); return 0; } // before its child runs, the kernel waits for the page that the number goes to
 
+static sigjmp_buf out_; static void leap(int s) { siglongjmp(out_, 1); }
+static long __attribute__((noinline)) one(long nr, long a, void *b, long n) { register long x8 __asm__("x8") = nr, x0 __asm__("x0") = a, x1 __asm__("x1") = (long)b, x2 __asm__("x2") = n; __asm__ volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory"); return x0; }
 int main(int argc, char **argv) {
 	setvbuf(stdout, 0, _IOLBF, 0);
 	if (is("regs")) { // with errors, results and data
@@ -240,6 +243,10 @@ int main(int argc, char **argv) {
 	} else if (is("sleep")) { // restart_syscall goes on with it
 		struct sigaction a = { .sa_handler = change, .sa_flags = SA_RESTART }; sigaction(SIGALRM, &a, 0); struct itimerval t = { { 0, 0 }, { 0, 1000 } }; setitimer(ITIMER_REAL, &t, 0);
 		struct timespec s = { 0, 5000000 }; int r = clock_nanosleep(CLOCK_MONOTONIC, 0, &s, &s); printf("sleep %d %d\n", r, handlers);
+	} else if (is("leap")) { // a handler jumps out of a read() that waits, and writes follow from the same instruction and the same place on the stack
+		int p[2]; pipe(p); signal(SIGALRM, leap); struct itimerval t = { { 0, 0 }, { 0, 2000 } };
+		if (!sigsetjmp(out_, 1)) { setitimer(ITIMER_REAL, &t, 0); one(SYS_read, p[0], buf, 10); }
+		for (int i = 0; i < 2000; i++) { char l[16]; one(SYS_write, 1, l, sprintf(l, "%d\n", i)); }
 	} else if (is("args")) {
 		printf("%d %d %d\n", sys(SYS_socket, AF_INET, SOCK_STREAM, 0), sys(SYS_socket, AF_INET + (1L << 32), SOCK_STREAM, 0), sys(SYS_socket, AF_UNIX, SOCK_STREAM, 0));
 	} else if (is("address")) {

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { CALLS, type EventOf, type MachineSpec, type Rule, type World, type WorldSpec, always, boot, explain, loadSnapshot, replay, seeWrites, unflushed, writes } from "../src/node.ts";
+import { CALLS, type EventOf, type MachineSpec, type Rule, type World, type WorldSpec, always, boot, explain, loadSnapshot, replay, seeWrites, text, unflushed, writes } from "../src/node.ts";
 import { busy, drive, state } from "./help.ts";
 
 const at = (f: string): Uint8Array => { const u = new URL(f, import.meta.url); if (!existsSync(u)) throw new Error(`NOT CHECKED: ${f} is missing (test/rules/build.sh, aot/test/build.sh)`); return readFileSync(u); };
@@ -235,4 +235,14 @@ test("mistakes are errors", async () => {
 	await s.exec("m", "cat /secret");
 	assert.match(s.events.map(explain).join("\n"), /openat\(\/secret\) = ENOENT {2}\(secret\)/);
 	await s.dispose();
+});
+
+test("a read that a signal handler jumped out of never finished, and the calls after it are themselves", async () => {
+	for (const rules of [undefined, [] as Rule[]]) {
+		const w = await boot(spec(rules)), { output } = await w.exec("m", "rules leap"), mine = calls(w).filter((e) => e.program === "/bin/rules"), lines = output.trim().split("\n");
+		await w.dispose();
+		assert.deepEqual(lines, Array.from({ length: 2000 }, (_, i) => String(i)));
+		assert.deepEqual(mine.filter((e) => e.name === "write").map((e) => text(e.given!).trim()), lines);
+		assert.deepEqual(mine.filter((e) => e.name === "read" && e.args[2] === 10n).map((e) => e.ret), []);
+	}
 });
