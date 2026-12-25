@@ -10,3 +10,11 @@ examples/node-ci/node-ci.html
 test/burn/burn
 test/burn/burn-pie
 test/rules/rules
+examples/kv/kv-freebsd
+examples/flaky/flaky.test-freebsd
+test/guest/guest-freebsd
+test/burn/burn-freebsd
+test/burn/burn-pie-freebsd
+test/tmp-*/
+test/draw/draw
+test/draw/draw-freebsd

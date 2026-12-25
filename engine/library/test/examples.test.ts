@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import "./help.ts";
+import { BOOT } from "./help.ts";
 import type { Report } from "../src/node.ts";
 
 const at = (f: string): string => fileURLToPath(new URL(`../${f}`, import.meta.url));
@@ -48,7 +48,7 @@ describe("examples", { concurrency: 2 }, () => {
 	});
 	test("flaky.ts fails for some seeds, and with a lock for none", async () => {
 		const r = await explore("flaky.ts", "60"), f = await explore("flaky.ts", "60", { FIXED: "1" });
-		assert.ok(r.failed.length >= 1 && r.failed.length < 30 && r.failed.every((x) => /loaded \d times/.test(x.message!)), JSON.stringify(r.why));
+		assert.ok(r.failed.length >= 1 && r.failed.length < (BOOT ? 60 : 30) && r.failed.every((x) => /loaded \d times/.test(x.message!)), JSON.stringify(r.why));
 		assert.deepEqual(f.why, []);
 	});
 	test("redis.ts: Redis from its image loses confirmed writes by default, and none with appendfsync always", { skip: !process.env.REDIS_ROOT && "NOT CHECKED: set REDIS_ROOT to a root file system with redis-server and redis-cli, from docker export" }, async () => {

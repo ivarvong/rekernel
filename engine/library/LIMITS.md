@@ -4,7 +4,7 @@ A run that passes says something about what was tried and seen, and nothing abou
 
 **Machines**
 - One CPU each. Threads take turns and never run at the same moment. Bugs that need two cores or weak memory ordering can't show.
-- arm64 Linux programs, on one kernel: Linux 7.3.4. Missing are IPv6, `io_uring`, `bpf`, `perf_event_open` and any GPU. A program that asks for one is told so, as on any Linux built without it.
+- arm64 programs. On rekernel's own kernel they are Linux's, and it is Linux 7.3.4. Missing from it are IPv6, `io_uring`, `bpf`, `perf_event_open` and any GPU. A program that asks for one is told so, as on any Linux built without it. Unmodified Linux and FreeBSD kernels run too, in Node only, and are slower ([how to](https://github.com/ivarvong/rekernel/tree/main/engine/library/kernels)).
 - About 100 million instructions a second. Servers that mostly wait do well, compilers don't.
 - Programs in `compiled` are C programs compiled from source with our C library, without threads, `fork` or signal handlers. Comparisons and profiles don't show them. [Their page](https://github.com/ivarvong/rekernel/tree/main/engine/aot) has the whole list.
 - Root file systems and files live in memory, at most 4 GB. Devices and pipes in a `root` archive are left out, and extended attributes too. The empty disk has 1 GiB.
@@ -50,4 +50,5 @@ A run that passes says something about what was tried and seen, and nothing abou
 - Replay has been tested on x86-64 with V8 (Node 24, `workerd`). An ARM computer should give the same runs. We haven't tried one, nor another JavaScript engine.
 - The browser version hasn't been opened in a browser. Its code runs in our tests with only what browsers offer, on the engine of Chrome.
 - It hasn't run on Cloudflare's network.
+- Load only snapshots that you made. The hash in one shows damage, not a change on purpose. On unmodified kernels, a changed one can write anywhere in the memory of its simulated computer. It can't reach the memory of your process.
 - A machine can use all of its memory and your CPU, and `exec` runs what you give it. The guest can only call the functions that the kernel imports, but this hasn't been reviewed as a sandbox for hostile code.

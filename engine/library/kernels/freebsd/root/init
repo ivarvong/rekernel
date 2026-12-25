@@ -1,0 +1,18 @@
+#!/.rekernel/sh
+# SPDX-License-Identifier: MIT
+# rekernel's start of FreeBSD, in place of /etc/rc, which waits for hardware and daemons that nobody needs here. FreeBSD's own init
+# runs it (kernel environment: init_script=/.rekernel/init). What the machine is to be comes as a tar archive on the second disk.
+unset LANG MM_CHARSET BLOCKSIZE; export PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin HOME=/ TERM=dumb
+# Until somebody reads /dev/random, FreeBSD draws the addresses of programs and their ports from its clock, which is the same in every run here. After that they follow from the seed.
+read -r x < /dev/random; unset x
+B=/.rekernel/rescue W=/.rekernel/work T=/dev/ttyu0
+exec < $T > $T 2>&1
+ulimit -S -c 0 # as on Linux: no core files unless a program asks
+# Bytes as they are, and a line at a time: FreeBSD's sh takes a tty for a file that it can go back in, and would lose what follows a line.
+$B stty raw -echo clocal icanon
+$B mount -u -o rw,noatime,async /
+$B mount -t tmpfs -o mode=1777,size=$(($($B sysctl -n hw.usermem) / 2)) tmpfs /tmp; # full before the memory is
+$B mount -t tmpfs tmpfs $W # so that there is room for an answer when the root is full
+for t in /dev/vtbd1 /dev/md0; do [ -c $t ] && break; done
+$B tar -xpf $t -b 2048 -C / 2> $W/tar || { printf '\036bad %s\037' "the files don't unpack: $($B head -n 3 $W/tar)"; $B sleep 999999; }
+exec /.rekernel/sh /.rekernel/agent

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // What happens in a world, as one stream in the order of virtual time. Each event is plain data.
 import { type Rec, explain as explainCompare } from "../../trace/src/observer.ts";
+import { ERRORS } from "../../trace/src/freebsd.ts";
 import { show } from "./time.ts";
 
 interface Base {
@@ -42,6 +43,8 @@ export interface CallEvent extends Base {
 	noData: boolean;
 	/** The kernel never saw it: this rule of the machine's `rules` answered. */
 	rule?: string;
+	/** The system whose call it is, if not Linux: numbers in `args` mean other things there, and some calls have other names. */
+	os?: "freebsd" | "illumos";
 }
 /** A call that hasn't ended: what a program waits for. */
 export type Waiting = Pick<CallEvent, "machine" | "name" | "program" | "pid" | "tid" | "began" | "args" | "file" | "address" | "files" | "paths" | "given">;
@@ -111,12 +114,12 @@ export function moved(e: CallEvent): Uint8Array[] {
 const ERR: Record<number, string> = Object.fromEntries(`1 EPERM 2 ENOENT 3 ESRCH 4 EINTR 5 EIO 6 ENXIO 7 E2BIG 8 ENOEXEC 9 EBADF 10 ECHILD 11 EAGAIN 12 ENOMEM 13 EACCES 14 EFAULT 16 EBUSY 17 EEXIST 18 EXDEV 19 ENODEV 20 ENOTDIR 21 EISDIR 22 EINVAL 23 ENFILE 24 EMFILE 25 ENOTTY 26 ETXTBSY 27 EFBIG 28 ENOSPC 29 ESPIPE 30 EROFS 31 EMLINK 32 EPIPE 33 EDOM 34 ERANGE 35 EDEADLK 36 ENAMETOOLONG 38 ENOSYS 39 ENOTEMPTY 40 ELOOP 61 ENODATA 71 EPROTO 75 EOVERFLOW 88 ENOTSOCK 90 EMSGSIZE 92 ENOPROTOOPT 95 EOPNOTSUPP 97 EAFNOSUPPORT 98 EADDRINUSE 99 EADDRNOTAVAIL 100 ENETDOWN 101 ENETUNREACH 103 ECONNABORTED 104 ECONNRESET 105 ENOBUFS 106 EISCONN 107 ENOTCONN 43 EIDRM 74 EBADMSG 84 EILSEQ 87 EUSERS 89 EDESTADDRREQ 91 EPROTOTYPE 93 EPROTONOSUPPORT 102 ENETRESET 108 ESHUTDOWN 112 EHOSTDOWN 116 ESTALE 122 EDQUOT 125 ECANCELED 110 ETIMEDOUT 111 ECONNREFUSED 113 EHOSTUNREACH 114 EALREADY 115 EINPROGRESS`.split(" ").reduce<[number, string][]>((l, x, i, a) => (i % 2 ? [...l, [Number(a[i - 1]), x]] : l), []));
 /** The number of an error, by its name. */
 export const number = (error: string): number | undefined => { const k = Object.keys(ERR).find((k) => ERR[Number(k)] === error); return k === undefined ? undefined : Number(k); };
-export const errno = (ret: number | undefined): string | undefined => (ret !== undefined && ret < 0 && ret >= -4095 ? (ERR[-ret] ?? `errno ${-ret}`) : undefined);
+export const errno = (ret: number | undefined, os = "linux"): string | undefined => (ret !== undefined && ret < 0 && ret >= -4095 ? ((os === "freebsd" ? ERRORS : ERR)[-ret] ?? `errno ${-ret}`) : undefined);
 
-/** A socket's address as the kernel has it, if it is one of IPv4. */
+/** A socket's address as the kernel has it, if it is one of IPv4. FreeBSD's begins with its length. */
 export const addressIn = (e: { name: string; given: Uint8Array[]; got: Uint8Array[] }): string | undefined => {
 	const b = /^(connect|bind)$/.test(e.name) ? e.given[0] : e.name === "sendto" ? e.given[1] : e.name === "recvfrom" ? e.got[1] : /^(accept4?|getsockname|getpeername)$/.test(e.name) ? e.got[0] : undefined;
-	return b && b.length >= 8 && b[0] === 2 && b[1] === 0 ? `${b.subarray(4, 8).join(".")}:${b[2]! * 256 + b[3]!}` : undefined;
+	return b && b.length >= 8 && ((b[0] === 2 && b[1] === 0) || (b[0] === 16 && b[1] === 2)) ? `${b.subarray(4, 8).join(".")}:${b[2]! * 256 + b[3]!}` : undefined;
 };
 const quote = (b: Uint8Array): string => {
 	if (b.subarray(0, 48).filter((c) => (c < 32 && c !== 10 && c !== 13 && c !== 9) || c > 126).length * 4 > Math.min(48, b.length)) return `${b.length} bytes`;

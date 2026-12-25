@@ -1,0 +1,17 @@
+/dts-v1/;
+// The machine for FreeBSD. Its virtio devices (disks, network, at 0xa000000 and 0xa001000 + 0x200 * k) are not nodes here: FreeBSD tries each
+// node with each of its 480 drivers, which takes 25 to 40 million instructions a node. The kernel's environment names those that exist
+// (virtio_mmio.device=0x200@0xa000000:5, virtio_mmio.device_1=0x200@0xa001000:6, ...). The number at the end is the kernel's number for an
+// interrupt: they count up in the order of this file, so SPI 16 + k is 5 + k. The uart holds all of them, and uses its first one only.
+// "simple-bus" and "ranges" on nodes that need no driver: FreeBSD's simplebus takes them early, and no other driver is tried.
+/ { #address-cells = <2>; #size-cells = <2>; compatible = "linux,dummy-virt"; interrupt-parent = <&gic>;
+  chosen { compatible = "simple-bus"; ranges; stdout-path = "/pl011@9000000"; };
+  memory@40000000 { device_type = "memory"; compatible = "simple-bus"; ranges; reg = <0 0x40000000 0 0x20000000>; };
+  cpus { compatible = "simple-bus"; ranges; #address-cells = <1>; #size-cells = <0>; cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a57", "simple-bus"; ranges; reg = <0>; }; };
+  psci { compatible = "arm,psci-1.0", "arm,psci-0.2"; method = "hvc"; };
+  gic: interrupt-controller@8000000 { compatible = "arm,cortex-a15-gic"; #interrupt-cells = <3>; interrupt-controller; reg = <0 0x8000000 0 0x10000>, <0 0x8010000 0 0x10000>; };
+  timer { compatible = "arm,armv8-timer"; interrupts = <1 13 0x104>, <1 14 0x104>, <1 11 0x104>, <1 10 0x104>; always-on; };
+  rtc@9010000 { compatible = "arm,pl031"; reg = <0 0x9010000 0 0x1000>; };
+  pl011@9000000 { compatible = "arm,pl011", "arm,primecell"; reg = <0 0x9000000 0 0x1000>; clock-frequency = <24000000>;
+    interrupts = <0 1 4>, <0 16 4>, <0 17 4>, <0 18 4>, <0 19 4>, <0 20 4>, <0 21 4>, <0 22 4>, <0 23 4>, <0 24 4>; };
+};

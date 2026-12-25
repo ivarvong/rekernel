@@ -23,6 +23,8 @@ interface Pending { off: number; data: Uint8Array; seq: number; blocks?: Kept[] 
 export interface DiskSpec {
 	/** The image. Never written; shared by every machine and fork. */
 	base: Uint8Array | Paged;
+	/** Or, of an image that is mostly holes, its pages of 4096 bytes by their number, with `id`. Then `base` is empty. */
+	pages?: Map<number, Uint8Array>;
 	/** Size in bytes (default: the image's). The rest reads as zeros. */
 	size?: number;
 	readOnly?: boolean;
@@ -45,6 +47,7 @@ const NONE = new Uint8Array(0);
 
 export class Disk {
 	base: Uint8Array | Paged;
+	pages: Map<number, Uint8Array> | undefined;
 	size: number;
 	readOnly: boolean;
 	id: string;
@@ -64,6 +67,7 @@ export class Disk {
 
 	constructor(spec: DiskSpec) {
 		this.base = spec.base;
+		this.pages = spec.pages;
 		this.size = Math.floor((spec.size ?? spec.base.length) / SECTOR) * SECTOR;
 		this.readOnly = !!spec.readOnly;
 		this.id = spec.id ?? "";
@@ -77,7 +81,7 @@ export class Disk {
 		const base = this.base;
 		for (let done = 0; done < dst.length;) {
 			const at = off + done, b = Math.floor(at / BS), o = at % BS, n = Math.min(BS - o, dst.length - done);
-			const blk = map.get(b);
+			const blk = map.get(b) ?? this.pages?.get(b);
 			if (blk instanceof Uint8Array) dst.set(blk.subarray(o, o + n), done);
 			else if (blk) {
 				if (n === BS) this.#scratch!.get(blk.key, dst.subarray(done, done + n));
@@ -240,7 +244,7 @@ export class Disk {
 /** Which image it is. */
 export const idOf = (b: Uint8Array | Paged, hash: any): string => (b instanceof Uint8Array ? contentId(b, hash) : `${b.length}:${b.id}`);
 /** The disks of an image, unwritten. `hash`: the compiled wasm/hash.wasm. */
-export const disksOf = (specs: DiskSpec[] | undefined, hash: any): Disk[] => (specs ?? []).map((d) => new Disk({ ...d, id: idOf(d.base, hash) }));
+export const disksOf = (specs: DiskSpec[] | undefined, hash: any): Disk[] => (specs ?? []).map((d) => new Disk({ ...d, id: d.pages ? d.id : idOf(d.base, hash) }));
 
 /** A snapshot goes on with its own disks. An image with others would be ignored without a word, so it is refused. */
 export function checkDisks(took: Pick<Disk, "id" | "size" | "readOnly" | "cacheBytes">[], image: Disk[]): void {

@@ -247,7 +247,7 @@ cp -r node_modules/rekernel/examples/browser/* .
 node serve.ts                    # then open http://localhost:8080
 ```
 
-- The page loads 11 MB for the kernel, 4 MB if your server compresses it, and 0.16 MB of JavaScript.
+- The page loads 11 MB for the kernel, 4 MB if your server compresses it, and 0.2 MB of JavaScript.
 - It needs no special headers: there is no shared memory.
 - The browser must be able to pause WebAssembly (JSPI). [By caniuse.com](https://caniuse.com/wf-wasm-jspi) that is Chrome and Edge from 137, Firefox from 153 and Safari from 27.
 - **Tested:** the page's worker, loaded over HTTP in Node with Node's own interfaces taken away, ends in the same state as in Node. **Not tested:** a real browser. We had none to try.
@@ -274,6 +274,7 @@ Virtual time isn't affected by any of that: how closely you watch never changes 
 ## More
 
 - [REFERENCE.md](REFERENCE.md): everything that the package exports
+- [Unmodified Linux and FreeBSD kernels](https://github.com/ivarvong/rekernel/tree/main/engine/library/kernels) with the same library
 - [LIMITS.md](LIMITS.md): what it can't do and doesn't see. Read it before you trust a pass
 - [STABILITY.md](STABILITY.md): what stays the same between versions
 

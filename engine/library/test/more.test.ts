@@ -8,12 +8,12 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type Event, NotReached, type Recipe, Violated, always, explore, loadSnapshot, printed, replay, seeWrites, unflushed, writes, written } from "../src/node.ts";
-import { boot, busy, one, state } from "./help.ts";
+import { BOOT, FREEBSD, OFF, TRUE, boot, busy, one, state, whenUp } from "./help.ts";
 
 const quick = { machines: { m: { run: "echo up; while read x; do echo $x; done" } } };
 
 test("a machine that ended by itself, alone in its world, ends in the replay, too, and what comes after it is the same", async () => {
-	const spec = { machines: { m: { run: "sleep 0.01; poweroff -f" } } }, w = await boot({ ...spec, seed: 7 });
+	const spec = { machines: { m: { run: `sleep 0.01; ${OFF}` } } }, w = await boot({ ...spec, seed: 7 });
 	assert.equal((await w.run({ for: "5s" })).why, "ended");
 	const a = await replay(await w.recipe(), spec); assert.deepEqual(a.events, w.events); assert.equal(a.events.at(-1)!.type, "end");
 	await w.powerCut("m"); await w.run({ for: "5ms" });
@@ -25,7 +25,7 @@ describe("rewind", { concurrency: 3 }, () => {
 	for (const [name, spec] of [["one machine", one()], ["two machines", busy()]] as const) test(`into the past of a branch, of a loaded snapshot, and the middle of an exec: ${name}`, async () => {
 		const m = name === "one machine" ? "m" : "server", w = await boot({ ...spec, seed: 11 }), was: [number, string][] = [];
 		const at = async (t: number): Promise<void> => { await w.run({ until: t }); was.push([w.t, await state(w)]); };
-		await at(2e6); await at(8e6);
+		await at(2e6); await at(whenUp(8e6));
 		const s = await w.snapshot(), b = await s.branch({ seed: "b", faults: { [m]: { interrupt: { every: "500us", upTo: "1ms" } } }, ...(m === "m" ? {} : { network: { loss: 0.1 } }) });
 		await b.run({ for: "3ms" });
 		was.push([b.t, await state(b)]);
@@ -43,7 +43,7 @@ describe("rewind", { concurrency: 3 }, () => {
 	});
 	for (const [name, spec] of [["one machine", one()], ["two machines", busy()]] as const) test(`it never stands after the moment that was asked for: ${name}`, async () => {
 		const m = name === "one machine" ? "m" : "server", w = await boot({ ...spec, seed: 6 });
-		await w.run({ until: "9ms" }); await w.snapshot(); await w.powerCut(m); await w.exec(m, "flaky.test; true");
+		await w.run({ until: whenUp("9ms") }); await w.snapshot(); await w.powerCut(m); await w.exec(m, "flaky.test; true");
 		let x = 5;
 		for (let i = 0; i < 12; i++) {
 			const t = (x = (x * 48271) % 2147483647) % w.t, b = await w.rewind(t), back = [b.t, await state(b)];
@@ -56,8 +56,8 @@ describe("rewind", { concurrency: 3 }, () => {
 	});
 	for (const [name, spec] of [["one machine", one()], ["two machines", busy()]] as const) test(`reseed() gives a moment in the past other futures, which replay: ${name}`, async () => {
 		const m = name === "one machine" ? "m" : "server", w = await boot({ ...spec, seed: 5 });
-		await w.run({ until: "15ms" });
-		const go = async (seed?: number) => { const b = await w.rewind("8ms"), at = await state(b); if (seed !== undefined) await b.reseed(seed); const n = b.random(1e9); await b.exec(m, "flaky.test; true"); await b.run({ until: "15ms" }); return { b, at, n, end: await state(b) }; };
+		await w.run({ until: whenUp("15ms") });
+		const go = async (seed?: number) => { const b = await w.rewind(whenUp("8ms")), at = await state(b); if (seed !== undefined) await b.reseed(seed); const n = b.random(1e9); await b.exec(m, "flaky.test; true"); await b.run({ until: whenUp("15ms") }); return { b, at, n, end: await state(b) }; };
 		const [a, b, c, d] = [await go(), await go(1), await go(1), await go(2)];
 		assert.equal(new Set([a.at, b.at, c.at, d.at]).size, 1, "the same moment");
 		assert.deepEqual([c.end, c.n], [b.end, b.n]);
@@ -109,7 +109,7 @@ describe("properties", { concurrency: 4 }, () => {
 		await w.exec("m", "echo x > /tmp/a; echo hi > /dev/console; cp /tmp/a /tmp/b");
 		assert.equal(w.judged.b, 0);
 		assert.ok(w.judged.a! >= 0);
-		assert.deepEqual(Object.keys(w.unseen), ["/bin/busybox: data moved by sendfile"]);
+		assert.deepEqual(Object.keys(w.unseen), [FREEBSD ? "/bin/cp: data moved by copy_file_range" : "/bin/busybox: data moved by sendfile"]);
 	});
 	test("writes(): a write is safe once a flush that began after it has succeeded", async () => {
 		const p = always("log", writes(), (e, s) => { seeWrites(s, e); });
@@ -121,7 +121,7 @@ describe("properties", { concurrency: 4 }, () => {
 		await w.exec("m", "mv /data/log /data/log2"); assert.deepEqual([open(), open("/data/log2")], [[], ["a\n", "b\n", "c\n"]], "a power cut could bring back the old name");
 		await w.exec("m", "sync; dd if=/dev/zero of=/data/d bs=4 count=1 conv=fsync oflag=sync 2> /dev/null"); assert.deepEqual([open("/data/log2"), open("/data/d")], [[], []]);
 		assert.equal(written(now, "m", "/data/log2").length, 3);
-		await w.exec("m", "echo d >> /data/log2"); await w.powerCut("m"); await w.run({ for: "1ms" });
+		await w.exec("m", "echo d >> /data/log2"); await w.powerCut("m"); await w.run({ for: 1e6 + 2 * BOOT });
 		assert.deepEqual(open("/data/log2"), []);
 		const bad = await w.branch({ faults: { m: { disk: { error: 1 } } } });
 		await bad.run({ for: "20ms" });
@@ -133,7 +133,7 @@ describe("properties", { concurrency: 4 }, () => {
 
 describe("waiting", { concurrency: 4 }, () => {
 	test("waitFor() answers with the event, or throws what that means", async () => {
-		const w = await boot({ machines: { m: { run: "echo one; sleep 1; echo two; sleep 1; poweroff -f" } }, properties: [always("no two", {}, (e) => (e.type === "output" ? (e.text === "two" ? "it said two" : true) : undefined))] });
+		const w = await boot({ machines: { m: { run: `echo one; sleep 1; echo two; sleep 1; ${OFF}` } }, properties: [always("no two", {}, (e) => (e.type === "output" ? (e.text === "two" ? "it said two" : true) : undefined))] });
 		const e = await w.waitFor(printed(/^o/));
 		assert.ok(e.type === "output" && e.text === "one");
 		await assert.rejects(w.waitFor(printed("three"), { for: "10ms" }), (x) => x instanceof NotReached && /within 10\.0/.test(x.message));
@@ -163,15 +163,15 @@ export default defineScenario({ machines: { m: {} }, properties: [${props}], asy
 		const never = await explore(dice("", `sometimes("snow", {}, () => false)`), { seeds: 3 });
 		assert.deepEqual([never.result, never.never, never.why], ["inconclusive", ["snow"], ["never happened: snow"]]);
 		assert.equal((await explore(dice(""), { seeds: [] })).result, "inconclusive");
-		const off = await explore(dice(`await w.exec("m", "poweroff -f")`), { seeds: 2 });
+		const off = await explore(dice(`await w.exec("m", "${OFF}")`), { seeds: 2 });
 		assert.equal(off.result, "failed");
 	});
 	test("a broken property outweighs what the test throws after it, and one run is one failure", async () => {
-		const r = await explore(dice(`await w.exec("m", "/bin/true"); throw new Error("later")`, `always("true never starts", {}, (e) => (e.type === "start" && e.argv?.[0] === "/bin/true" ? "it did" : undefined))`), { seeds: 2 });
+		const r = await explore(dice(`await w.exec("m", "${TRUE}"); throw new Error("later")`, `always("true never starts", {}, (e) => (e.type === "start" && e.argv?.[0] === "${TRUE}" ? "it did" : undefined))`), { seeds: 2 });
 		assert.ok(r.failed.length === 2 && r.failed.every((x) => x.property === "true never starts" && x.message === "it did"));
 	});
 	test("with maxFailures, the report has the lowest seeds, with any number of threads", async () => {
-		const u = dice(`await w.exec("m", "usleep " + (n * 40000)); if (n < 2) throw new Error("rolled " + n);`), all = await explore(u, { seeds: 30 });
+		const u = dice(`await w.exec("m", "sleep " + (n * 0.04)); if (n < 2) throw new Error("rolled " + n);`), all = await explore(u, { seeds: 30 });
 		assert.ok(all.failed.length > 3);
 		for (const workers of [1, 3, 8]) {
 			const r = await explore(u, { seeds: 30, maxFailures: 2, workers });
@@ -180,7 +180,7 @@ export default defineScenario({ machines: { m: {} }, properties: [${props}], asy
 		}
 	});
 	test("a run that hangs its thread is inconclusive, and the others go on", async () => {
-		const r = await explore(dice("if (n === 0) for (;;);"), { seeds: 12, workers: 4, stallMs: 4000 });
+		const r = await explore(dice("if (n === 0) for (;;);"), { seeds: 12, workers: 4, stallMs: BOOT ? 30_000 : 10_000 });
 		assert.ok(r.inconclusive.length > 0 && r.inconclusive.length < 6 && r.passed === 12 - r.inconclusive.length && /nothing heard/.test(r.inconclusive[0]!.message!));
 	});
 	test("an error in the file or in setup ends it, with that error", async () => {
@@ -189,9 +189,9 @@ export default defineScenario({ machines: { m: {} }, properties: [${props}], asy
 		await assert.rejects(explore(file(`import { defineScenario } from "rekernel"; export default defineScenario({ machines: { m: {} }, setup() { throw new Error("set up badly"); }, async test() {} });`), { seeds: 2 }), /set up badly/);
 	});
 	test("the commands: explore, show, and a recipe through a file", async () => {
-		const cli = (...a: string[]): Promise<{ code: number; out: string }> => new Promise((ok) => execFile(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), ...a], { maxBuffer: 1e8 }, (e, out, err) => ok({ code: e ? Number(e.code) : 0, out: out + err })));
+		const cli = (...a: string[]): Promise<{ code: number; out: string; said: string }> => new Promise((ok) => execFile(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), ...a], { maxBuffer: 1e8 }, (e, out, err) => ok({ code: e ? Number(e.code) : 0, out: out + err, said: out })));
 		const f = fileURLToPath(dice(`await w.exec("m", "echo hello > /tmp/x"); if (n === 0) throw new Error("rolled 0");`)), rec = `${f}.json`;
-		const r = await cli("explore", f, "--seeds", "1-12", "--json"), report = JSON.parse(r.out), bad = report.failed[0].seed;
+		const r = await cli("explore", f, "--seeds", "1-12", "--json"), report = JSON.parse(r.said), bad = report.failed[0].seed;
 		assert.equal(r.code, 1);
 		const seen = await cli("show", f, bad, "--type", "call,exit", "--save", rec);
 		assert.ok(seen.code === 1 && /write\(\/tmp\/x, "hello\\n"\) = 6/.test(seen.out) && /rolled 0/.test(seen.out), seen.out);

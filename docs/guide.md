@@ -15,10 +15,10 @@ What each of them does today:
 |---|---|---|
 | Kernel | Linux 7.3.4, patched | FreeBSD 14.5, Linux 7.3.4 and 7.3.11, all unmodified; illumos's arm64 port. DTrace on illumos needs our patch |
 | Watch | system calls, comparisons, profiles | system calls and stacks, on FreeBSD and Linux |
-| Break | timing, network, disk, power cuts | one failed disk write, on FreeBSD and Linux; power cuts, on FreeBSD |
-| Network | between machines | inside one machine, on FreeBSD and Linux |
+| Break | timing, network, disk, power cuts | the same, on FreeBSD and Linux from the library |
+| Network | between machines | between machines from the library, inside one with scripts; FreeBSD and Linux |
 | C programs compiled ahead of time | yes | no |
-| You use it from | TypeScript | scripts |
+| You use it from | TypeScript | scripts; [FreeBSD and Linux also TypeScript](../engine/library/kernels/README.md) |
 
 What you can do:
 
@@ -164,7 +164,7 @@ node freebsd.mjs 1 'kldload dtraceall; dtrace -l | wc -l'    # FreeBSD's own DTr
 
 - **Unmodified** means the kernel and the programs. FreeBSD's kernel and 883 of its files are as FreeBSD publishes them. Linux 7.3.4 is compiled by our script from the stable tree, without a patch, and 7.3.11 is Alpine's own binary. Our code takes the place of the boot loader and of the start-up scripts.
 - **illumos** is the open-source continuation of Solaris. This is Richard Lowe's arm64 port of it, which isn't part of illumos itself yet. We build its kernel from unchanged source. Our own boot image and first process take the place of its loader and service manager, one file of its C library is changed so that a Linux compiler accepts it, and the debugging part of its dynamic linker is left out. The port has DTrace switched off: with our patch of 28 files it works, so that kernel is a modified one. [The page](../engine/multi-os/illumos/README.md).
-- **The same promise:** a seed gives the same bytes. On FreeBSD and Linux, system calls and stacks can be watched from outside, without changing the run. One disk write can fail, and FreeBSD's power can be cut.
+- **The same promise:** a seed gives the same bytes. On FreeBSD and Linux, system calls and stacks can be watched from outside, without changing the run. With these scripts one disk write can fail, and FreeBSD's power can be cut. [The library](../engine/library/kernels/README.md) can do more to both.
 - **It compiles itself:** the published Rust compiler runs in it, under Linux, and compiles this machine's source to the same module, [byte for byte](../engine/multi-os/bootstrap/README.md). Rust's standard library comes ready-made.
 
 [All of it](../engine/multi-os/README.md), and [stock Linux](../engine/multi-os/linux/README.md).

@@ -23,6 +23,24 @@ const PAGE = 4096, /** Of Cpu.priv.a64.tel_cs in kwemu's Cpu (src/a64/state.zig)
 /** Of struct task_struct, as our kernel is configured: the thread's list, the thread that made this one, and whether that one waits (vfork). */
 const TASK = { list: 0x850, parent: 0x418, vfork: 0x4c8 };
 
+/** The callers of a Go function, from its stack, with the table of frame sizes. `stack` has where it is, and gets the others. */
+export function goStack(stack: Place[], go: Elf, at: (pc: number) => Place, sp: number, lr: number, read: (va: number) => number): Place[] {
+	for (let p = stack[0]!, file = p.file; ;) {
+		const size = p.file === file ? go.go(p.offset) : undefined;
+		if (size === undefined) break;
+		// A function that calls nothing may leave its return address in the register. One further out can't have.
+		const back = size ? read(sp) : stack.length === 1 ? lr : 0;
+		if (!back) break;
+		sp += size;
+		// The call is the instruction before the one that it returns to.
+		p = at(back - 4);
+		if (p.file === NO_FILE || go.func(p.offset)?.name === "runtime.goexit") break; // where Go lets every goroutine begin
+		if (stack.length === DEEP) { stack.push({ file: LEFT_OUT, offset: 0 }); break; }
+		stack.push(p);
+	}
+	return stack;
+}
+
 export class Profiler {
 	#o: ProfilerOptions; #of: Observer;
 	#dv!: DataView;
@@ -47,22 +65,7 @@ export class Profiler {
 	#stack(tgid: number, pc: number, x: number, cpu: number): Place[] {
 		const none = { file: NO_FILE, offset: 0 }, at = (pc: number): Place => this.#of.where(tgid, pc) ?? none, out = [at(pc)], go = this.#o.file(out[0]!.file);
 		let sp = this.#u64(x + 8 * 31);
-		if (go?.isGo) {
-			for (let p = out[0]!, file = p.file; ;) {
-				const size = p.file === file ? go.go(p.offset) : undefined;
-				if (size === undefined) break;
-				// A function that calls nothing may leave its return address in the register. One further out can't have.
-				const back = size ? this.#user(cpu, sp) : out.length === 1 ? this.#u64(x + 8 * 30) : 0;
-				if (!back) break;
-				sp += size;
-				// The call is the instruction before the one that it returns to.
-				p = at(back - 4);
-				if (p === none || go.func(p.offset)?.name === "runtime.goexit") break; // where Go lets every goroutine begin
-				if (out.length === DEEP) { out.push({ file: LEFT_OUT, offset: 0 }); break; }
-				out.push(p);
-			}
-			return out;
-		}
+		if (go?.isGo) return goStack(out, go, at, sp, this.#u64(x + 8 * 30), (va) => this.#user(cpu, va));
 		const cs = this.#u64(cpu + CS), list = this.#list(cs);
 		// Another kernel than the one that this was written for, or no memory for the list.
 		if (!list) return [...out, { file: LEFT_OUT, offset: 0 }];

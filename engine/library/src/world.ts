@@ -9,7 +9,8 @@ import { type LinkFaults, World as Core, type WorldSnapshot } from "../../machin
 import type { NodeSpec } from "../../machine/src/member.ts";
 import { decodeWorld, encodeWorld, pack, unpack } from "../../machine/src/codec.ts";
 import { Hash64, Prng, type PrngState, canon, contentId, copyOf } from "../../machine/src/util.ts";
-import { type Known, Observer } from "../../trace/src/observer.ts";
+import { type Known, Observer, type Place, type ProcessEvent } from "../../trace/src/observer.ts";
+import { WholeObserver } from "../../trace/src/outside.ts";
 import type { Call } from "../../trace/src/calls.ts";
 import { Profiler } from "../../trace/src/profile.ts";
 import { Elf } from "../../trace/src/symbols.ts";
@@ -17,6 +18,7 @@ import { type NativeProgram, stub } from "../../aot/src/native.ts";
 import { prepare, programOf } from "../../aot/src/prepare.ts";
 import { type Event, type EventOf, type Waiting, addressIn, errno } from "./events.ts";
 import { COMMAND_MAX, type ConsoleState, DISK_BYTES, type File, OWN, archive, blankDisk, command, join, split, superblocks } from "./guest.ts";
+import { GUESTS, type WholeKernel, check, image } from "./kernels.ts";
 import { type Profile, Tally } from "./profile.ts";
 import type { Property, Violation } from "./property.ts";
 import { NAMELESS, type PlainRule, type Rule, type RulesState, gateOf, luck, newRules, plainRules } from "./rules.ts";
@@ -27,7 +29,14 @@ import { type Time, ns, ppm, show } from "./time.ts";
 export const RUN = 1;
 
 /** What a machine runs on, compiled. `rekernel` finds it by itself in Node and in Workers. */
-export interface Kernel { /** The system whose programs, calls and errors the machine has. */ os: "linux"; /** Each a WebAssembly.Module. Not every project has a type for that. */ module: object; hash: object; recorder: object; /** Only `watch.profile` needs it. */ sampler?: object; id: string }
+export interface Kernel {
+	/** The system whose programs, calls and errors the machine has. */ os: "linux" | "freebsd" | "illumos";
+	/** Each a WebAssembly.Module. Not every project has a type for that. */ module: object; hash: object; recorder: object; /** Only `watch.profile` needs it. */ sampler?: object; id: string;
+	/** As people know it, such as "FreeBSD 14.5-RELEASE". Missing on rekernel's own. */ name?: string;
+	/** Settings that don't work on it, each with the reason, such as "watch.compare". Asking for one throws `Unsupported`. Missing on rekernel's own, where all of them work. */ lacks?: Readonly<Record<string, string>>;
+	/** What works in another way on it than this library's reference says, by setting, and how. */ differs?: Readonly<Record<string, string>>;
+	/** Of a kernel that nobody has changed: its files. Then `module` is the computer that it runs in. */ whole?: WholeKernel;
+}
 
 export interface MachineSpec {
 	/** Files to add, by their absolute path. A string is the text of a file and not the name of one. */
@@ -233,6 +242,8 @@ const faultsOf = (f: Faults = {}): NodeSpec["faults"] => ({
 	...(f.disk ? { disk: { ...(f.disk.read === undefined ? {} : { readNs: ns(f.disk.read) }), ...(f.disk.write === undefined ? {} : { writeNs: ns(f.disk.write) }), ...(f.disk.flush === undefined ? {} : { flushNs: ns(f.disk.flush) }), ...(f.disk.jitter === undefined ? {} : { jitterNs: ns(f.disk.jitter) }), eioPpm: ppm(f.disk.error, "disk.error"), slowPpm: ppm(f.disk.slow?.chance, "disk.slow.chance"), ...(f.disk.slow ? { slowNs: ns(f.disk.slow.upTo) } : {}) } } : {}),
 });
 
+const asked = (kernels: Kernel[], w: Watch | undefined): void => { for (const k of kernels) check(k, { "watch.compare": w?.compare, "watch.profile": w?.profile, "watch.layer": w?.layer }); };
+
 interface Made { names: string[]; images: Image[]; /** Paths of the programs compiled ahead of time. */ compiled: Set<string>; programs: Built["programs"]; data: Built["data"]; files: string }
 interface Built { /** By machine. Undefined: it takes none. */ rules: (PlainRule[] | undefined)[]; spec: WorldSpec; kernel: Kernel; /** By machine. */ kernels: Kernel[]; /** All of them in one text, for recipes and snapshots. */ on: string; names: string[]; images: Image[]; compiled: Set<string>; /** By machine: the program that a path leads to, through links. */ programs: ((path: string) => string | undefined)[]; /** By machine: the bytes of a file that it was given. */ data: ((path: string) => Uint8Array | undefined)[]; id: string }
 const built = new WeakMap<object, { like: string; made: Promise<Made> }>(), numbers = new WeakMap<object, number>();
@@ -248,7 +259,9 @@ async function build(spec: WorldSpec, kernel: Kernel): Promise<Built> {
 	// A Paged too: another object with the same id is another way to read, which may be the only one that still works.
 	const say = (v: unknown): unknown => { if (v instanceof Uint8Array || v instanceof WebAssembly.Module) { if (!numbers.has(v)) numbers.set(v, next++); return { bytes: numbers.get(v) }; } if (typeof (v as Paged | null)?.read === "function") { const p = v as Paged; if (!numbers.has(p)) numbers.set(p, next++); return { image: `${p.length}:${p.id}`, read: numbers.get(p) }; } return v && typeof v === "object" ? Object.entries(v).map(([k, x]) => [k, say(x)]) : v; };
 	const kernels = names.map((n) => machines[n]!.kernel ?? kernel), called = kernels.map((k) => `${k.os} ${k.id}`), on = new Set(called).size === 1 ? called[0]! : called.map((k, i) => `${names[i]}: ${k}`).join(", ");
-	for (const [i, k] of kernels.entries()) if (k.os !== "linux") throw new Error(`${names[i]}: this rekernel runs Linux and not ${said(k.os)}`);
+	for (const [i, k] of kernels.entries()) if (k.whole ? !GUESTS[k.os] : k.os !== "linux") throw new Error(`${names[i]}: this rekernel runs ${k.whole ? Object.values(GUESTS).map((g) => g.name).join(" and ") : "Linux"} and not ${said(k.os)}`);
+	asked(kernels, spec.watch);
+	for (const [i, k] of kernels.entries()) check(k, { rules: machines[names[i]!]!.rules && [true], jit: machines[names[i]!]!.jit });
 	const like = JSON.stringify([on, names.map((n) => { const { faults: _, kernel: __, rules: ___, ...m } = machines[n]!; return [n, say(m)]; })]);
 	let b = built.get(machines);
 	if (b?.like !== like) built.set(machines, (b = { like, made: make(machines, kernels) }));
@@ -259,33 +272,53 @@ async function build(spec: WorldSpec, kernel: Kernel): Promise<Built> {
 	return { ...m, rules, spec, kernel, kernels, on, id: h.str(canon(linksOf(spec.network))).hex() };
 }
 /** The part of an image that says where its superblocks are. */
-const head = (d: Uint8Array | Paged): Uint8Array => { if (d instanceof Uint8Array) return d; const b = new Uint8Array(Math.min(d.length, 4096)); d.read(0, b); return b; };
+const head = (d: Uint8Array | Paged, n = 4096): Uint8Array => { if (d instanceof Uint8Array) return d; const b = new Uint8Array(Math.min(d.length, n)); d.read(0, b); return b; };
 async function make(machines: WorldSpec["machines"], kernels: Kernel[]): Promise<Made> {
 	const names = Object.keys(machines);
 	const images: Image[] = [], programs: Built["programs"] = [], data: Built["data"] = [], compiled = new Set<string>();
 	for (const [me, name] of names.entries()) {
-		const kernel = kernels[me]!, base = new Uint8Array(WebAssembly.Module.customSections(kernel.module, "unkernel.initrd")[0] ?? new ArrayBuffer(0));
+		const kernel = kernels[me]!, w = kernel.whole, j = w?.json, base = w ? w.files[w.json.files.initrd ?? ""] ?? new Uint8Array() : new Uint8Array(WebAssembly.Module.customSections(kernel.module, "unkernel.initrd")[0] ?? new ArrayBuffer(0));
 		const m = machines[name]!, native: NativeProgram[] = [], files = { ...m.files };
+		if (w && Object.keys(m.compiled ?? {}).length) check(kernel, { compiled: true });
+		if (w && m.disk && m.disk !== true) image(kernel, head(m.disk, 2 ** 17));
 		for (const [path, v] of Object.entries(m.compiled ?? {})) {
 			const { program, memory } = isCompiled(v) ? { program: v, memory: undefined } : v as { program: Uint8Array | WebAssembly.Module; memory?: number }, module = await compile(program, `${name}: ${path}`), id = programOf(module)!.id;
 			native.push({ name: path, module, memory });
 			if (native.some((p) => p.memory !== memory && programOf(p.module)!.id === id)) throw new Error(`${name}: the same program can't have two sizes of memory: ${path}`);
 			files[path] = stub(id, memory);
 		}
-		const { bytes: extra, unpacked, real, data: of } = archive({ files, root: m.root, run: m.run, env: m.env, me, names, disk: !!m.disk });
-		const MiB = 2 ** 20, need = Math.ceil(Math.max(48 + (extra.length + 1.05 * unpacked) / MiB, 96 + (1.05 * unpacked) / MiB)), memoryMiB = m.memory ?? (need < 100 ? 96 : need);
-		if (memoryMiB < 32 || !Number.isInteger(memoryMiB) || memoryMiB > 4095) throw new RangeError(`${name}: memory is a whole number of MiB from 32 to 4095, not ${memoryMiB}`);
-		if (memoryMiB < (extra.length + unpacked) / MiB + 24) throw new RangeError(`${name}: ${memoryMiB} MiB of memory is too little for ${(unpacked / MiB).toFixed(1)} MiB of files, which are unpacked in memory. Leave out \`memory\`, or give it ${need}`);
-		programs.push(real); data.push(of);
+		const { bytes: extra, unpacked, real, data: of } = archive({ files, root: m.root, run: m.run, env: m.env, me, names, disk: !!m.disk, ...(w ? { system: GUESTS[kernel.os]! } : {}) });
+		const MiB = 2 ** 20, inMemory = !w || GUESTS[kernel.os]!.inMemory, more = j ? j.memory - 96 : 0, need = more + (inMemory ? Math.ceil(Math.max(48 + (extra.length + 1.05 * unpacked) / MiB, 96 + (1.05 * unpacked) / MiB)) : Math.ceil(96 + (extra.length > 32 * MiB ? 1.1 * extra.length / MiB : 0))), memoryMiB = m.memory ?? (need < 100 + more ? 96 + more : need);
+		if (w && inMemory && Number.isInteger(memoryMiB) && memoryMiB >= j!.least && memoryMiB < (extra.length + unpacked) / MiB + 24 + more) throw new RangeError(`${name}: ${memoryMiB} MiB of memory is too little for ${(unpacked / MiB).toFixed(1)} MiB of files, which are unpacked in memory. Leave out \`memory\`, or give it ${need}`);
+		// Files on a disk of its own stay in memory after they were unpacked, and FreeBSD's tmpfs, where the output of a command goes, counts only what is free.
+		if (w && !inMemory && Number.isInteger(memoryMiB) && memoryMiB >= j!.least && memoryMiB < 1.1 * extra.length / MiB + j!.least) throw new RangeError(`${name}: ${memoryMiB} MiB of memory is too little for ${(extra.length / MiB).toFixed(1)} MiB of files on ${kernel.name}. Leave out \`memory\`, or give it ${need}`);
+		const least = j?.least ?? 32, most = w ? 2047 : 4095;
+		if (memoryMiB < least || !Number.isInteger(memoryMiB) || memoryMiB > most) throw new RangeError(`${name}: memory is a whole number of MiB from ${least} to ${most}${w ? ` on ${kernel.name}` : ""}, not ${memoryMiB}`);
+		if (!w && memoryMiB < (extra.length + unpacked) / MiB + 24) throw new RangeError(`${name}: ${memoryMiB} MiB of memory is too little for ${(unpacked / MiB).toFixed(1)} MiB of files, which are unpacked in memory. Leave out \`memory\`, or give it ${need}`);
+		programs.push(w ? (p) => real(p) ?? (m.root ? undefined : j!.links?.[p] ?? (j!.programs.includes(p) ? p : undefined)) : real); data.push(of);
 		for (const p of native) compiled.add(real(p.name) ?? p.name);
+		const blank = w?.data ?? (m.disk === true ? { base: await blankDisk(), size: DISK_BYTES, whole: superblocks(await blankDisk()) } : undefined);
+		if (w) {
+			const initrd = w.json.files.initrd !== undefined, dtb = j!.files.dtb, disks = m.disk ? [m.disk === true ? blank! : { base: m.disk, whole: superblocks(head(m.disk)) }] : [];
+			if (extra.length > 900 * MiB) throw new RangeError(`${name}: the files are ${(extra.length / MiB).toFixed(0)} MiB, and ${kernel.name} has room for 900`);
+			const own = initrd ? [] : [w.root!, { base: extra, size: extra.length }], slots = own.length + disks.length + (names.length > 1 ? 1 : 0);
+			images.push({
+				kernel: null, kernelId: kernel.id, exact: true, hash: kernel.hash, memoryMiB, disks, whole: {
+					os: kernel.os, name: kernel.name!, machine: kernel.module, kernel: w.files[j!.files.kernel]!, hooks: j!.hooks, onPanic: j!.onPanic, pool: j!.pool, uart: j!.uart, ...(dtb ? { dtb: w.files[dtb]! } : {}),
+					...(initrd ? { initrd: join([base, new Uint8Array((4 - (base.length % 4)) % 4), extra]) } : { own }),
+					args: initrd ? [...j!.args, `initramfs_options=size=${Math.max(memoryMiB - 40 - more, Math.ceil((1.05 * unpacked) / MiB) + 8)}m`] : [...j!.args, ...devices(slots)],
+				},
+			});
+			continue;
+		}
 		images.push({
 			kernel: kernel.module, kernelId: kernel.id, exact: true, hash: kernel.hash, initrd: join([base, new Uint8Array((4 - (base.length % 4)) % 4), extra]), memoryMiB, cmdline: `console=hvc0 quiet rdinit=/init initramfs_options=size=${Math.max(memoryMiB - 40, Math.ceil((1.05 * unpacked) / MiB) + 8)}m`, // full before the memory is
 			...(native.length ? { native } : {}),
-			disks: m.disk ? [m.disk === true ? { base: await blankDisk(), size: DISK_BYTES, whole: superblocks(await blankDisk()) } : { base: m.disk, whole: superblocks(head(m.disk)) }] : [],
+			disks: m.disk ? [m.disk === true ? blank! : { base: m.disk, whole: superblocks(head(m.disk)) }] : [],
 		});
 	}
 	const h = new Hash64(0x1d);
-	images.forEach((i, k) => h.str(names[k]!).str(contentId(i.initrd!, i.hash)).num(i.memoryMiB!).str(i.disks![0] ? idOf(i.disks![0].base, i.hash) : ""));
+	images.forEach((i, k) => h.str(names[k]!).str(contentId(i.initrd ?? i.whole!.initrd ?? i.whole!.own![1]!.base as Uint8Array, i.hash)).num(i.memoryMiB!).str(i.disks![0] ? idOf(i.disks![0].base, i.hash) : ""));
 	names.forEach((n) => { if (machines[n]!.jit) h.str(`jit ${n}`); });
 	return { names, images, programs, data, compiled, files: h.hex() };
 }
@@ -297,6 +330,9 @@ function compile(p: Uint8Array | WebAssembly.Module, where: string): Promise<Web
 	if (!m) modules.set(p, (m = prepare(p).then((b) => WebAssembly.compile(b)).catch((e: unknown) => { throw new Error(`${where} can't run compiled ahead of time: ${(e as Error).message}`, { cause: e }); })));
 	return m;
 }
+
+/** FreeBSD is told of its disks and its network card in its environment, by the numbers that it gives to interrupts: each of them in the device tree would cost it 0.3 s. */
+const devices = (n: number): string[] => ["virtio_mmio.device=0x200@0xa000000:5", ...Array.from({ length: n }, (_, k) => `virtio_mmio.device_${k + 1}=0x200@0x${(0xa00_1000 + 0x200 * k).toString(16)}:${6 + k}`)];
 
 // ---- the state that this file keeps for a machine, beside the machine -------------------------------------------------------------------
 
@@ -389,7 +425,7 @@ export class World {
 	#core!: Core;
 	#watch: Watch;
 	#sides: Side[];
-	#observers: Observer[] = [];
+	#observers: (Observer | WholeObserver)[] = [];
 	#profilers: Profiler[] = [];
 	#tally: Tally | undefined;
 	#alone: boolean;
@@ -424,7 +460,7 @@ export class World {
 		this.#b = b;
 		this.#boot = seed;
 		// Programs are known by the path that links lead to.
-		known("watch", watch, "watch");
+		known("watch", watch, "watch"); asked(b.kernels, watch);
 		const real = (paths: string[] | undefined, what: string): string[] | undefined => paths && [...new Set(paths.flatMap((p) => {
 			const found = b.programs.flatMap((f) => f(p) ?? []);
 			if (!found.length) throw new Error(`watch.${what}: no machine has a program ${JSON.stringify(p)}. Give the absolute path of a file from \`files\` or \`root\`, or "/bin/busybox" for the commands of a machine without a root`);
@@ -491,7 +527,7 @@ export class World {
 		return this.#b.names.map((name, i): NodeSpec => {
 			const w = this.#watch, side = (): Side => this.#sides[i]!, say = (e: Event): void => { side().last = Math.max(side().last, e.t); this.#emit(e, i); }, own = (p: string): boolean => p.startsWith(OWN), wanted = (p: string): boolean => !own(p) && (!w.programs || w.programs.includes(p));
 			const compared = (p: string): boolean => !!w.compare?.includes(p);
-			const pathOf = (pid: number): string => this.#observers[i]!.program(pid) ?? "?", whose = { tid: 0, tgid: 0 };
+			const { os, whole } = this.#b.kernels[i]!, pathOf = (pid: number): string => this.#observers[i]!.program(pid) ?? "?", whose = { tid: 0, tgid: 0 };
 			// A process of the init's is the machine's.
 			const parent = (pid: number): { parent?: number } => { const p = this.#observers[i]!.parent(pid); return p === undefined || own(pathOf(p)) ? {} : { parent: p }; };
 			// Programs compute between two events, and when exactly the recorder hands over what they compared follows from its buffer. So all of a stretch has the time at which it began.
@@ -506,27 +542,34 @@ export class World {
 				if (c.name === "start") { if (wanted(program)) say({ type: "start", t: c.t, machine: name, program, pid: c.tgid, ...parent(c.tgid), argv: c.paths, env: c.given.map((g) => new TextDecoder().decode(g)) }); return; }
 				if (c.name === "counter" || !wanted(program)) return;
 				this.#blind(c, program);
-				say({ type: "call", t: c.done < 0 ? this.#observers[i]!.now() : c.done, machine: name, name: c.name, program, pid: c.tgid, tid: c.tid, began: c.t, args: c.args, ret: c.ret === undefined ? undefined : Number(c.ret), error: errno(c.ret === undefined ? undefined : Number(c.ret)), file: c.files[0], address: addressIn(c), files: c.files, paths: c.paths, given: c.given, got: c.got, cut: c.cut, noData: c.noData, ...(c.rule === undefined ? {} : { rule: c.rule }) });
+				say({ type: "call", t: c.done < 0 ? this.#observers[i]!.now() : c.done, machine: name, name: c.name, program, pid: c.tgid, tid: c.tid, began: c.t, args: c.args, ret: c.ret === undefined ? undefined : Number(c.ret), error: errno(c.ret === undefined ? undefined : Number(c.ret), os), file: c.files[0], address: addressIn(c), files: c.files, paths: c.paths, given: c.given, got: c.got, cut: c.cut, noData: c.noData, ...(os === "linux" ? {} : { os }), ...(c.rule === undefined ? {} : { rule: c.rule }) });
 			};
+			const onProcess = (e: ProcessEvent): void => {
+				stretch();
+				if (e.what === "exec" && own(e.path)) this.#sides[i]!.begun = true;
+				// The init is rekernel's from here on. Whatever has run another program since then is the machine's, also with a copy of rekernel's own.
+				if (e.what === "exec" && e.tgid === 1 && own(e.path) && side().rules && !side().ruled) { side().ruled = true; (this.#observers[i] as Observer).afresh(1); }
+				if (!wanted(e.path) || e.tgid === 1 || !this.#sides[i]!.begun) return;
+				const t = Math.max(e.t, side().last);
+				if (e.what === "exit") say({ type: "exit", t, machine: name, program: e.path, pid: e.tgid, ...(e.code & 127 ? { code: 128 + (e.code & 127), signal: e.code & 127 } : { code: e.code >> 8 & 255 }) });
+				else if (w.calls === false) say({ type: "start", t, machine: name, program: e.path, pid: e.tgid, ...parent(e.tgid) });
+			};
+			const sampled = { want: (tgid: number): boolean => tgid !== 1 && !!this.#sides[i]!.begun && wanted(pathOf(tgid)), file: (path: string) => this.#elf(i, path), onSample: (program: string, stack: Place[]): void => this.#tally!.add(name, program, stack) };
 			return {
 				name, image: this.#b.images[i]!, faults: faults[name], memory: memories[i], jit: this.#b.spec.machines[name]!.jit,
 				observer: () => {
 					side().missed += this.#observers[i]?.missed ?? 0;
-					const known = side().known, o: Observer = new Observer({
+					const known = side().known;
+					if (whole) {
+						side().known = undefined;
+						return (this.#observers[i] = new WholeObserver({ os, facts: whole.json, known, programs: wanted, calls: w.calls === false ? false : { maxData: w.data ?? 4096, onCall }, onProcess, ...(w.profile ? { profile: { every: w.profile, ...sampled } } : {}) }));
+					}
+					const o: Observer = new Observer({
 						recorder: this.#b.kernels[i]!.recorder, known, classes: w.compare ? undefined : [], calls: w.calls === false && !side().rules ? false : { maxData: w.data ?? 4096, onCall }, distinct: !w.repeats,
 						...(side().rules ? { gate: gateOf(() => side().rules, { nameless: () => { this.#unseen[NAMELESS] = (this.#unseen[NAMELESS] ?? 0) + 1; }, mine: (tgid) => !!side().ruled && o.lineage(tgid).some((p) => !own(p)), program: (tgid) => o.program(tgid), lineage: (tgid) => o.lineage(tgid) }) } : {}),
 						size: w.compare ? undefined : { buffer: 4, sites: 4, repeats: 4 },
 						programs: (p) => (w.calls !== false && !own(p.path)) || compared(p.path), code: (file, p) => compared(p.path) && file === p.path,
-						onProcess: (e) => {
-							stretch();
-							if (e.what === "exec" && own(e.path)) this.#sides[i]!.begun = true;
-							// The init is rekernel's from here on. Whatever has run another program since then is the machine's, also with a copy of rekernel's own.
-							if (e.what === "exec" && e.tgid === 1 && own(e.path) && side().rules && !side().ruled) { side().ruled = true; o.afresh(1); }
-							if (!wanted(e.path) || e.tgid === 1 || !this.#sides[i]!.begun) return;
-							const t = Math.max(e.t, side().last);
-							if (e.what === "exit") say({ type: "exit", t, machine: name, program: e.path, pid: e.tgid, ...(e.code & 127 ? { code: 128 + (e.code & 127), signal: e.code & 127 } : { code: e.code >> 8 & 255 }) });
-							else if (w.calls === false) say({ type: "start", t, machine: name, program: e.path, pid: e.tgid, ...parent(e.tgid) });
-						},
+						onProcess,
 						onRecords: (bytes) => { for (const r of o.decode([bytes], whose)) say({ type: "compare", t: Math.max(side().since, side().last), machine: name, program: pathOf(r.tgid), pid: r.tgid, tid: r.tid, file: r.file, offset: r.offset, a: r.a, b: (r.kind === "load" || r.kind === "cas") && r.op & 1 ? undefined : r.b, taken: r.taken, record: r }); },
 					});
 					side().known = undefined;
@@ -538,8 +581,7 @@ export class World {
 					if (!sampler) throw new Error(`watch.profile: the kernel of ${name} comes without a \`sampler\``);
 					this.#profilers[i]?.flush(); // that of the machine before a power cut
 					return (this.#profilers[i] = new Profiler(o, {
-						sampler, every: w.profile, want: (tgid) => tgid !== 1 && !!this.#sides[i]!.begun && wanted(pathOf(tgid)), file: (path) => this.#elf(i, path),
-						onSample: (program, stack) => this.#tally!.add(name, program, stack),
+						sampler, every: w.profile, ...sampled,
 					}));
 				},
 				onDevice: (d) => {
@@ -564,7 +606,7 @@ export class World {
 		const note = (what: string): void => { const k = `${program}: ${what}`; this.#unseen[k] = (this.#unseen[k] ?? 0) + 1; };
 		if (c.name === "mmap" && c.args[3]! & 1n && c.args[2]! & 2n && c.ret !== undefined && !errno(Number(c.ret))) note(`${Number(c.args[4]! & 0xffffffffn) === 0xffffffff ? "shared memory" : "a file"} mapped to be written, without a call for each write`);
 		else if (/^call_42[567]$/.test(c.name)) note("io_uring");
-		else if (c.noData && /^(call_\d+|sendfile|splice|tee|vmsplice|copy_file_range)$/.test(c.name)) note(c.name.startsWith("call_") ? `system call ${c.name.slice(5)}, which this version doesn't know` : `data moved by ${c.name}`);
+		else if (c.noData && /^(call_\d+|sendfile|splice|tee|vmsplice|copy_file_range|aio_\w+|lio_listio)$/.test(c.name)) note(c.name.startsWith("call_") ? `system call ${c.name.slice(5)}, which this version doesn't know` : `data moved by ${c.name}`);
 	}
 	#frame(f: { from: string; to: string; t: number; arrives: number; fate: "ok" | "lost" | "cut"; copies: number; corrupt: boolean; bytes: Uint8Array }): void {
 		const i = this.#b.names.indexOf(f.from), side = this.#sides[i]!;
@@ -656,7 +698,7 @@ export class World {
 	profile(): Profile {
 		if (!this.#tally) throw new Error("profile(): nobody has looked. Say how often to, at boot(), branch(), rewind() or replay(): `watch: { profile: 10_000 }` takes a sample in every 10,000 instructions");
 		if (this.#going) throw new Error(BUSY);
-		for (const p of this.#profilers) p.flush();
+		for (const p of this.#profilers) p?.flush();
 		return this.#tally.profile();
 	}
 	#elf(i: number, path: string): Elf | undefined { const b = this.#b.data[i]!(path); if (b && !elves.has(b)) elves.set(b, Elf.of(b)); return b && elves.get(b); }
@@ -872,7 +914,7 @@ export class World {
 		this.#taking = true;
 		const core = await this.#core.snapshot().catch((e: unknown) => { if (e instanceof SnapshotRefused) return e; throw e; }).finally(() => { this.#taking = false; }), refused = core instanceof SnapshotRefused;
 		for (const o of this.#observers) o.flush(); // what programs did before it is an event of this world, and not of each copy
-		for (const p of this.#profilers) p.flush();
+		for (const p of this.#profilers) p?.flush();
 		this.#deliver(false, true);
 		this.#steps.push({ ...mark, do: "snapshot", ...(refused ? { refused: true } : {}) });
 		if (refused) { this.#throw(); throw core; }

@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import * as all from "../src/node.ts";
 import { always, defineScenario, explore, sometimes } from "../src/node.ts";
-import { boot, tar } from "./help.ts";
+import { boot, nap, tar, whenUp } from "./help.ts";
 
 test("exactly these names are exported", () => assert.deepEqual(Object.keys(all).sort(), [
-	"CALLS", "ExecFailed", "HostFailure", "Mismatch", "NotReached", "RUN", "Snapshot", "SnapshotRefused", "Violated", "World", "always", "boot", "defineScenario", "defineWorld", "explain", "explainWaiting", "explore", "folded",
+	"CALLS", "ExecFailed", "HostFailure", "Mismatch", "NotReached", "RUN", "Snapshot", "SnapshotRefused", "Unsupported", "Violated", "World", "always", "boot", "defineScenario", "defineWorld", "explain", "explainWaiting", "explore", "folded",
 	"loadKernel", "loadSnapshot", "ns", "printed", "received", "replay", "seeWrites", "sent", "show", "sometimes", "text", "unflushed", "writes", "written",
 ]));
 
@@ -55,11 +55,11 @@ test("with little memory left, explore() begins fewer threads than there are cor
 });
 
 test("each event is judged and counted once, and a violation has the time of its event", async () => {
-	const spec: all.WorldSpec = { machines: { a: { run: "for i in 1 2 3; do usleep 700; echo a$i; done" }, b: { run: "ping -i 0.0003 a >/dev/null" } }, network: { latency: "2ms" }, properties: [
+	const spec: all.WorldSpec = { machines: { a: { run: `for i in 1 2 3; do ${nap(700)}; echo a$i; done` }, b: { run: "ping -i 0.0003 a >/dev/null" } }, network: { latency: "2ms" }, properties: [
 		always("three lines", { n: 0 }, (e, s) => (e.type !== "output" ? undefined : ++s.n < 3 || "a third")), always("frames", {}, (e) => (e.type === "frame" ? true : undefined)), sometimes("a line", {}, (e) => e.type === "output"),
 	] };
 	const w = await boot(spec);
-	const r = await w.run({ for: "20ms" });
+	const r = await w.run({ until: whenUp("20ms") });
 	assert.ok(r.why === "violation" && r.violation.t === r.violation.event.t && r.violation.t < w.t, JSON.stringify([r.why, w.t]));
 	assert.deepEqual([w.judged, w.found], [{ "three lines": 3, frames: w.events.filter((e) => e.type === "frame").length }, ["a line"]]);
 	await w.dispose();
@@ -70,15 +70,15 @@ test("a machine can have a kernel of its own, and recipes and snapshots say whic
 	const one = await boot({ machines: { a: { run }, b: { run } } }), mixed = { machines: { a: { run }, b: { run, kernel: other } } }, two = await boot(mixed);
 	for (const w of [one, two]) await w.run({ for: "3ms" });
 	assert.deepEqual(two.events, one.events);
-	assert.equal((await one.recipe()).kernel, `linux ${k.id}`);
+	assert.equal((await one.recipe()).kernel, `${k.os} ${k.id}`);
 	const recipe = await two.recipe(), bytes = (await two.snapshot()).encode();
-	assert.equal(recipe.kernel, `a: linux ${k.id}, b: linux 0:other`);
+	assert.equal(recipe.kernel, `a: ${k.os} ${k.id}, b: ${k.os} 0:other`);
 	assert.equal(await (await all.replay(recipe, mixed)).digest(), recipe.digest);
 	await all.loadSnapshot(bytes, mixed);
 	const plain = { machines: { a: { run }, b: { run } } };
 	await assert.rejects(all.replay(recipe, plain), all.Mismatch);
 	await assert.rejects(all.loadSnapshot(bytes, plain), all.Mismatch);
-	await assert.rejects(boot({ machines: { a: { kernel: { ...k, os: "plan9" as "linux" } } } }), /a: this rekernel runs Linux and not "plan9"/);
+	await assert.rejects(boot({ machines: { a: { kernel: { ...k, os: "plan9" as "linux" } } } }), /a: this rekernel runs Linux.* and not "plan9"/);
 });
 
 test("a compressed root is told by name", async () => {

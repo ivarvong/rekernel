@@ -1,0 +1,4 @@
+#!/bin/sh
+# /etc/rc on the image from which the disks are made, and only there.
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+sh /etc/$(kenv -q rekernel.make).sh; sync; halt -lnpq

@@ -21,7 +21,7 @@ const world = await boot({
 });
 ```
 
-All machines run Linux so far, and what this page says of `run`, `exec`, the shell, busybox, `/data` and system calls is what a Linux machine has, not a promise for every machine that there may be later.
+This page is about rekernel's own kernel, a patched Linux. In Node you can also run unmodified Linux and FreeBSD: `kernel: await loadKernel("path/to/folder")`, or `REKERNEL_KERNEL`. [How to make the folders](https://github.com/ivarvong/rekernel/tree/main/engine/library/kernels). `kernel.lacks` lists what such a kernel doesn't support, and asking for it throws `Unsupported`. `kernel.differs` lists what works in another way.
 
 | `machines.<name>` | |
 |---|---|
@@ -204,6 +204,7 @@ A run is `passed`, `failed` (a property broke, or the test threw) or `inconclusi
 | `Violated` | a property broke while `waitFor` waited |
 | `Mismatch` | a recipe or snapshot of other machines, bytes that aren't a snapshot, another kernel or another version, or a replay that ended elsewhere |
 | `SnapshotRefused` | a program that can't be stopped now, or a machine that has ended. The world can go on |
+| `Unsupported` | the kernel can't do what a setting asks for. `setting`, `reason` and `kernel` say what. Thrown before anything runs |
 | `HostFailure` | your computer failed, for lack of memory for example. It says nothing about the software |
 
 ## Durable Objects

@@ -15,12 +15,15 @@
 import { type Disk, type DiskSpec, type Paged, checkDisks, disksOf } from "./disk.ts";
 import { DetJit } from "./jit.ts";
 import { type NativeProgram, type NativeState, type NativeWatch, NativeHost } from "../../aot/src/native.ts";
+import type { Outsider, Whole } from "./whole.ts";
 import { EventQueue, Hash64, type HostEvent, Prng, type PrngState, canon, contentId, copyOf, forkSeed, hashBytes, needJspi } from "./util.ts";
 
 /** Everything about a machine that isn't a seed or an input. Immutable; share it between machines. */
 export interface Image {
 	/** The compiled kernel (KERNEL.md). */
 	kernel: any;
+	/** Instead of it: an unmodified kernel, in a computer of its own (whole.ts). */
+	whole?: Whole;
 	/** Which kernel that is: a hash of its bytes, which a compiled module no longer shows. A snapshot goes on only under the same one. node.ts and workerd/build.ts fill it in; without it, only the kernel's banner is compared. */
 	kernelId?: string;
 	/** The kernel stops at the very instruction asked for (KERNEL.md), not at the start of its block. */
@@ -66,7 +69,7 @@ export interface MachineOptions {
 	 */
 	jit?: boolean;
 	/** Is told of every user instruction before it runs, and can only read the guest (engine/trace). Needs a kernel with the hook. A function makes a new one for each boot, which a machine that is powered off and on needs. */
-	observer?: Observer | (() => Observer);
+	observer?: Observer | Outsider | (() => Observer | Outsider);
 	/** Only for restore(): the memory of a machine of the same size that is over, to use again. */
 	memory?: any;
 	/** Keep the host event log (Trace). Default true. */
@@ -172,13 +175,16 @@ export interface Snapshot {
 	/** Paged: a snapshot larger than what may be in memory beside the machine. */
 	data: Uint8Array | Paged;
 	host: HostState;
+	/** Only of a machine with a kernel of its own: its processor and devices, and how many of these bytes count for the digest (whole.ts). */
+	cpu?: Uint8Array; mark?: number;
+	/** Of such a machine that is panicking: what its kernel has said since. */ panic?: string;
 	/**
 	 * Of all of the above. Equal digests, equal machines: with the same options (a restore may choose `faults`, `telemetry`, `net`
 	 * and `jit`, which aren't state), they do the same from here on.
 	 */
 	digest: string;
 }
-interface HostState {
+export interface HostState {
 	skew: number; icount: number; reads: number; cpu: number; telRead: number; telCalls: number;
 	queue: EventQueue; disks: Disk[]; rx: Uint8Array[]; done: number[]; input: Uint8Array[]; prng: Record<string, PrngState>;
 	seed: string;
@@ -186,6 +192,8 @@ interface HostState {
 	time: Time; faults: Faults | null; name: string;
 	/** Its programs compiled ahead of time. */
 	native?: NativeState;
+	/** Only of a machine with a kernel of its own, and only while its network card has something left to send: when it is done with that. */
+	sentAt?: number;
 	/** What it boots from after a power cut. A restore is refused on another. */
 	boot: { kernel: string; exact: boolean; initrd: string; cmdline: string };
 }
@@ -385,7 +393,7 @@ export class Machine {
 		this.u8 = new Uint8Array(this.memory.buffer);
 		this.dv = new DataView(this.memory.buffer);
 		this.#jit = new DetJit({ memory: this.memory, off: !this.opts.jit });
-		const o = this.opts.observer, observer = typeof o === "function" ? o() : o;
+		const o = this.opts.observer, observer = (typeof o === "function" ? o() : o) as Observer | undefined;
 		this.#native = new NativeHost(this.image.native ?? [], {
 			u8: () => this.u8, dv: () => this.dv, cpu: () => { if (!this.#cpu) this.#findCpu(); return this.#cpu; }, hash: this.image.hash, watch: observer?.native,
 			room: () => Math.max(0, Math.ceil((Math.min(this.queue.top, this.#mark) - this.vtime) / this.#nsPerInsn)),
@@ -1122,12 +1130,13 @@ export class Machine {
 	}
 }
 
-function hostDigest(s: HostState): string {
+export function hostDigest(s: HostState): string {
 	const h = new Hash64(2).num(s.skew).num(s.icount).num(s.reads).num(s.telRead).num(s.telCalls).num(s.cpu).str(s.seed).str(canon([s.prng, s.done, s.time, s.faults, s.name, s.boot]));
 	h.num(s.queue.seq).num(s.queue.h.length).num(s.disks.length).num(s.rx.length).num(s.input.length);
 	for (const e of s.queue.sorted()) hashEvent(h, e);
 	for (const d of s.disks) h.str(d.digest());
 	for (const f of [...s.rx, ...s.input]) h.bytes(f);
+	if (s.sentAt !== undefined) h.num(s.sentAt);
 	if (s.native) h.str(canon([s.native.next, s.native.roles.map(([k]) => k), s.native.tasks.map((t) => [t.id, t.pid, t.parent, t.program, t.nr, t.since, t.log.length, t.open.length, t.memory])]));
 	return h.hex();
 }
@@ -1140,7 +1149,9 @@ function hashEvent(h: Hash64, e: HostEvent): void {
 }
 export function snapshotDigest(s: Snapshot): string {
 	const h = new Hash64(3).num(s.version).str(s.banner).num(s.memoryBytes).bytes(new Uint8Array(s.pages.buffer, s.pages.byteOffset, s.pages.byteLength));
-	return (s.data instanceof Uint8Array ? h.bytes(s.data) : paged(h, s.data)).str(hostDigest(s.host)).hex();
+	(s.data instanceof Uint8Array ? h.bytes(s.data) : paged(h, s.data)).str(hostDigest(s.host));
+	if (s.panic !== undefined) h.str(s.panic);
+	return (s.cpu ? h.bytes(s.cpu.subarray(0, s.mark)) : h).hex();
 }
 /** As h.bytes() of all of them, whole pages, 1 MiB at a time. */
 function paged(h: Hash64, d: Paged): Hash64 {

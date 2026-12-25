@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { SnapshotStore } from "../src/cloudflare.ts";
 import { type CallEvent, Mismatch, type Report, type World, explain, explore, loadSnapshot, defineScenario, sent, text } from "../src/node.ts";
-import { boot } from "./help.ts";
+import { BOOT, TRUE, boot, whenUp } from "./help.ts";
 
 const machines = { m: {} }, dir = mkdtempSync(new URL("tmp-", import.meta.url).pathname);
 let n = 0;
@@ -30,16 +30,16 @@ describe("explore() and tests that are wrong themselves", { concurrency: 3 }, ()
 });
 describe("moments and numbers", { concurrency: 3 }, () => {
 	test("a copy knows every program that ran when it was made, however shortly before that it started", async () => {
-		const spec = { machines: { m: { run: "while :; do /bin/true; (cat /etc/hosts | wc -l) > /tmp/n; done" } } }, w = await boot(spec);
-		await w.run({ until: "3ms" });
+		const spec = { machines: { m: { run: `while :; do ${TRUE}; (cat /etc/hosts | wc -l) > /tmp/n; done` } } }, w = await boot(spec);
+		await w.run({ until: whenUp("3ms") });
 		for (let i = 0; i < 48; i++) {
 			await w.run({ for: 40_000 + i * 1_717 });
 			const s = await w.snapshot(), copies = [await s.branch(), await (await loadSnapshot(s.encode(), spec)).branch(), await w.rewind(w.t)], n = w.events.length;
-			await w.run({ for: "300us" });
+			await w.run({ for: BOOT ? "3ms" : "300us" });
 			const want = w.events.slice(n).map(explain).join("\n");
 			assert.ok(want && !want.includes("?["));
 			for (const c of copies.slice(0, 2)) { await c.run({ until: w.t }); assert.equal(c.events.map(explain).join("\n"), want); }
-			await copies[2]!.run({ for: "300us" });
+			await copies[2]!.run({ for: BOOT ? "3ms" : "300us" });
 			for (const c of copies) { assert.ok(c.events.every((e) => !("program" in e) || e.program !== "?")); assert.deepEqual(Object.keys(c.unseen).filter((k) => /kernel's own/.test(k)), []); await c.dispose(); }
 		}
 	});
@@ -67,7 +67,7 @@ describe("moments and numbers", { concurrency: 3 }, () => {
 	});
 	test("a torn write never leaves the file system without its superblock", async () => {
 		const w = await boot({ machines: { m: { disk: true, run: "while :; do echo x >> /data/x; sync; done" } } });
-		await w.run({ until: "5ms" });
+		await w.run({ until: whenUp("5ms") });
 		const s = await w.snapshot();
 		for (let seed = 1; seed <= 30; seed++) {
 			await using b = await s.branch({ seed });

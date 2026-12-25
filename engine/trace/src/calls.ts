@@ -61,6 +61,7 @@ export interface CallStats {
 // b<n>:<arg> a buffer both ways of arg*8 bytes (poll). The kernel takes such counts as 32 bits. v<n> / V<n>: iovec in / out, count in the next argument. m<n> / M<n>: msghdr in / out. l<n>: address out, its length at the next argument.
 // a<n>: argv-like list of strings. n<n>*<k> / N<n>*<k>: a list in / out of k bytes each, as many as argument 0 / the result says. e<n>: a set of descriptors, as many bits as argument 0 says, both ways. f: the first argument is a descriptor. g<n>: so is that one.
 // x: data goes somewhere that isn't followed, or a structure isn't recorded (noData). x<n>: only if argument n isn't 0. c<n>: by request (BY): argument n, and the next one is a value or a pointer.
+// w<n>:<arg> and z<n>:<arg> data in of arg*4 and arg*64 bytes. B<n>:<arg> a buffer out on success, all of its arg bytes. T<n> a string out on success. U: _umtx_op. (These are for FreeBSD: freebsd.ts.)
 // t<n>: a string in. y<n>:<bytes>: out on success and if a signal ended it. j<n>:<bytes>: out only then. u: futex, whose timeout depends on the operation. k<n>: pselect6's signal mask. q: the thread's number and its pidfd.
 const T: Record<number, string> = Object.fromEntries(`
 5 setxattr p0 t1 i2:3;6 lsetxattr p0 t1 i2:3;7 fsetxattr f t1 i2:3;8 getxattr p0 t1 o2;9 lgetxattr p0 t1 o2;10 fgetxattr f t1 o2;11 listxattr p0 o1;12 llistxattr p0 o1;13 flistxattr f o1;14 removexattr p0 t1;15 lremovexattr p0 t1;16 fremovexattr f t1;17 getcwd o0;19 eventfd2;20 epoll_create1;21 epoll_ctl f S3:16;22 epoll_pwait f O1*16 S4:8;23 dup f;24 dup3 f;25 fcntl f c1;26 inotify_init1;27 inotify_add_watch f p1;29 ioctl f c1
@@ -75,10 +76,12 @@ const T: Record<number, string> = Object.fromEntries(`
 424 pidfd_send_signal S2:128;434 pidfd_open;435 clone3 i0:1 q;436 close_range;437 openat2 P1 S2:24;439 faccessat2 P1;441 epoll_pwait2 f O1*16 S3:16 S4:8;452 fchmodat2 P1`.trim().split(/[;\n]/).map((x) => { const [nr, ...r] = x.split(" "); return [Number(nr), r.join(" ")]; }));
 type Op = { k: string; n: number; x: number };
 interface Spec { name: string; ops: Op[]; fd: boolean }
-export const SPEC = new Map<number, Spec>(Object.entries(T).map(([nr, s]) => {
+/** A table like T, taken apart. */
+export const specs = (t: Record<number, string>): Map<number, Spec> => new Map<number, Spec>(Object.entries(t).map(([nr, s]) => {
 	const [name, ...r] = s.split(" ");
 	return [Number(nr), { name: name!, fd: r.includes("f"), ops: r.filter((x) => x !== "f").map((x) => { const m = /^(\w)(\d?)(?:[:*](\d+))?$/.exec(x)!; return { k: m[1]!, n: m[2] ? +m[2] : -1, x: +(m[3] ?? (m[1] === "o" ? +m[2]! + 1 : 0)) }; }) }];
 }));
+export const SPEC = specs(T);
 /** The other calls of arm64 Linux 7.3 (scripts/syscall.tbl), whose data isn't followed: names and files, for a Gate. Events call them call_123. */
 const MORE = new Map<number, Spec>(`0 io_setup;1 io_destroy;2 io_submit;3 io_cancel;4 io_getevents;18 lookup_dcookie;28 inotify_rm_watch f;30 ioprio_set;31 ioprio_get;41 pivot_root p0 p1;42 nfsservctl;58 vhangup;60 quotactl;89 acct p0;104 kexec_load;105 init_module;106 delete_module;109 timer_getoverrun;125 sched_get_priority_max;126 sched_get_priority_min;127 sched_rr_get_interval;128 restart_syscall;151 setfsuid;152 setfsgid;170 settimeofday;171 adjtimex;180 mq_open;181 mq_unlink;182 mq_timedsend;183 mq_timedreceive;184 mq_notify;185 mq_getsetattr;186 msgget;187 msgctl;188 msgrcv;189 msgsnd;190 semget;191 semctl;192 semtimedop;193 semop;194 shmget;195 shmctl;196 shmat;197 shmdt;217 add_key;218 request_key;219 keyctl;224 swapon p0;225 swapoff p0;231 munlockall;234 remap_file_pages;235 mbind;236 get_mempolicy;237 set_mempolicy;238 migrate_pages;239 move_pages;240 rt_tgsigqueueinfo;241 perf_event_open;243 recvmmsg;262 fanotify_init;263 fanotify_mark P4;264 name_to_handle_at P1;265 open_by_handle_at;266 clock_adjtime;268 setns;269 sendmmsg f;270 process_vm_readv;271 process_vm_writev;272 kcmp;273 finit_module;274 sched_setattr;275 sched_getattr;280 bpf;282 userfaultfd;288 pkey_mprotect;289 pkey_alloc;290 pkey_free;292 io_pgetevents;294 kexec_file_load;425 io_uring_setup;426 io_uring_enter;427 io_uring_register;428 open_tree P1;429 move_mount P1 P3;430 fsopen;431 fsconfig;432 fsmount;433 fspick P1;438 pidfd_getfd;440 process_madvise;442 mount_setattr P1 i3:4;443 quotactl_fd f;444 landlock_create_ruleset;445 landlock_add_rule;446 landlock_restrict_self;447 memfd_secret;448 process_mrelease;449 futex_waitv;450 set_mempolicy_home_node;451 cachestat;453 map_shadow_stack;454 futex_wake;455 futex_wait;456 futex_requeue;457 statmount;458 listmount;459 lsm_get_self_attr;460 lsm_set_self_attr;461 lsm_list_modules;462 mseal;463 setxattrat P1 t3 i4:5;464 getxattrat P1 t3 i4:5;465 listxattrat P1;466 removexattrat P1 t3;467 open_tree_attr P1 i3:4;468 file_getattr P1;469 file_setattr P1 i2:3;470 listns;471 rseq_slice_yield;472 fchroot f`.split(";").map((s) => { const [nr, name, ...r] = s.split(" "); return [Number(nr), { name: name!, fd: r.includes("f"), ops: r.filter((x) => x !== "f").map((x) => ({ k: x[0]!, n: +x[1]!, x: +(x[3] ?? 0) })) }]; }));
 const NUMBER = new Map([...SPEC, ...MORE].map(([nr, s]) => [s.name, nr]));
@@ -91,6 +94,8 @@ export const givesData = (nr: number): boolean => !!room(nr);
 export const namesFile = (nr: number): boolean => { const s = SPEC.get(nr) ?? MORE.get(nr); return nr !== 279 && (nr === 222 || (!!s && (s.fd || s.ops.some((o) => "pPg".includes(o.k))))); };
 export const namesAddress = (nr: number): boolean => [200, 203, 206, 211, 269].includes(nr);
 export const callName = (nr: number): string => SPEC.get(nr)?.name ?? `call_${nr}`;
+/** The folder of a program that goes on in the root `to`. Names are as the program sees them, and FreeBSD's chroot(8) stands in the new root already when it asks for it. */
+export const rooted = (cwd: string | undefined, to: string | undefined): string | undefined => (cwd && to && to !== "/" && (cwd === to || cwd.startsWith(`${to}/`)) ? cwd.slice(to.length) || "/" : cwd);
 
 /** What ioctl, fcntl and prctl move, by request: in, out. A request that isn't here is noData, unless its argument can't be an address. */
 const BY: Record<number, Record<number, [number, number]>> = { 29: { 0x5401: [0, 36], 0x5402: [36, 0], 0x5403: [36, 0], 0x5404: [36, 0], 0x540f: [0, 4], 0x5410: [4, 0], 0x5413: [0, 8], 0x5414: [8, 0], 0x541b: [0, 4], 0x5421: [4, 0], 0x5429: [0, 4], 0x5450: [0, 0], 0x5451: [0, 0], 0x8913: [40, 40], 0x8914: [40, 0], 0x8915: [40, 40], 0x8916: [40, 0], 0x891b: [40, 40], 0x891c: [40, 0], 0x8927: [40, 40], 0x8933: [40, 40] },
@@ -100,15 +105,31 @@ const BY: Record<number, Record<number, [number, number]>> = { 29: { 0x5401: [0,
 // These take a number or nothing, and a program may leave anything in the register.
 for (const [nr, l] of [[25, [0, 1, 2, 3, 4, 8, 9, 10, 11, 1024, 1025, 1026, 1030, 1031, 1032, 1033, 1034]], [167, [1, 3, 4, 7, 8, 13, 14, 21, 23, 24, 27, 28, 29, 30, 33, 34, 36, 38, 39, 41, 42, 47, 52, 53, 55, 56]]] as [number, number[]][]) for (const k of l) BY[nr]![k] = [0, 0];
 const EINTR = 4;
+/** What is different from one kernel to another in how a program calls it and is answered. */
+export interface System {
+	/** By number. */ spec: Map<number, Spec>; by: typeof BY;
+	/** What a request moves that isn't in `by`, if it says so itself. */ request?(nr: number, request: number): [number, number] | undefined;
+	/** The Linux call for arm64 that has the same special cases, or -1. */ as(nr: number): number;
+	/** Registers that arguments come in. */ args: number;
+	/** The call itself, of one that says in its first argument which it is. */ direct?(nr: number, x0: bigint): boolean;
+	/** The result as Linux has it: an error is a small negative number. */ ret?(nr: number, x0: bigint, flags: number): bigint;
+	/** MSG_TRUNC. */ trunc: number; /** struct msghdr: its size, where its flags are, and whether its counts have 32 bits. */ msg: { size: number; flags: number; short: boolean };
+	/** Who takes part in which file, instead of #track. */ track?(c: Call, r: number, ok: boolean, f: Files, all: Iterable<Files>, read: (va: number, n: number) => Uint8Array | undefined): void;
+	/** What a child of fork() doesn't get. */ fork?(f: Files): void;
+	/** Where a new program finds its arguments: the register. */ start: number; /** The entry of the list after them that has random bytes for it. */ random: number;
+}
+export const LINUX: System = { spec: SPEC, by: BY, as: (nr) => nr, args: 6, trunc: 0x20, msg: { size: 56, flags: 48, short: false }, start: 31, random: 25 };
 /** No read or write moves more (MAX_RW_COUNT), whatever length it is given. */
 const MOST = 0x7ffff000;
 /** For test/written.ts: is told from where each piece of `got` is. */
 export const seen: { got?: ((va: number, n: number) => void) | undefined } = {};
 const AT_FDCWD = -100, PAGE = 4096, /** Of x0 in struct rt_sigframe. */ FRAME = 312, /** A name may begin with U+FEFF, which a decoder drops unless it is told not to. */ text = new TextDecoder("utf-8", { ignoreBOM: true });
 const i32 = (v: bigint): number => Number(BigInt.asIntN(32, v));
+/** An address of a program without the tag in its top byte, which the processor leaves out. As a number a tag would take the last bits away. */
+const at48 = (v: bigint): number => Number(v >> 55n & 1n ? v : v & 0xff_ffff_ffff_ffffn);
 type Entry = { name: string | undefined; cloexec: boolean };
 /** A process's descriptors and current directory. Threads share one, a child has a copy. Processes can share either alone. */
-class Files {
+export class Files {
 	/** With CLONE_FILES, */ fd = new Map<number, Entry>(); /** and with CLONE_FS. */ fs: { cwd: string | undefined } = { cwd: "/" };
 	get cwd(): string | undefined { return this.fs.cwd; }
 	set cwd(v: string | undefined) { this.fs.cwd = v; }
@@ -123,7 +144,7 @@ export const resolve = (dir: string | undefined, p: string): string | undefined 
 };
 /** openat2() with RESOLVE_IN_ROOT: the folder of the descriptor is "/" for this name, and ".." doesn't lead out of it. */
 const inside = (dir: string | undefined, p: string): string | undefined => (dir === undefined || !dir.startsWith("/") ? undefined : `${dir === "/" ? "" : dir}${resolve("/", p)}`.replace(/(.)\/$/, "$1"));
-interface Open { c: Call; spec: Spec | undefined; pc: number; sp: number; want: boolean; late: { list: Uint8Array[]; i: number; at: number; n: number }[]; names: { i: number; p: number; at: number; dir: string | undefined }[]; ns: number[]; /** Bytes it may still take: a program can name the same page any number of times. */ room: number; /** What an address had room for, -1 if that couldn't be read. */ len: number; /** A buffer that may stay as it was. */ before?: Uint8Array | undefined; again?: boolean; /** What the gate said of it. */ passed?: number[] | undefined; /** Of clone3. */ flags?: number;
+interface Open { c: Call; spec: Spec | undefined; pc: number; sp: number; want: boolean; late: { list: Uint8Array[]; i: number; at: number; n: number }[]; names: { i: number; p: number; at: number; dir: string | undefined }[]; /** The same as addresses. */ va: number[]; ns: number[]; /** Bytes it may still take: a program can name the same page any number of times. */ room: number; /** What an address had room for, -1 if that couldn't be read. */ len: number; /** A buffer that may stay as it was. */ before?: Uint8Array | undefined; again?: boolean; /** What the gate said of it. */ passed?: number[] | undefined; /** Of clone3. */ flags?: number;
 	/** The kernel has run it, with this result. */ did?: number | undefined; /** Or nobody can say. */ lost?: boolean; /** What it did to the files is in the tables. */ tracked?: boolean; /** What close() and dup3() took out of them at once. */ was?: [number, Entry][] }
 /**
  * A call that the kernel is kept busy in place of: what it is told to do instead is harmless, and before the program goes on, its registers are put right. `regs`: number and value. `back`: the call is
@@ -132,7 +153,7 @@ interface Open { c: Call; spec: Spec | undefined; pc: number; sp: number; want: 
 interface Held { tid: number; pc: number; sp: number; regs: [number, bigint][]; back?: boolean; x0?: bigint; to?: number; data?: Uint8Array; /** A structure: all of it, or an error. */ whole?: boolean; tries?: number }
 /** A page that a Gate has to look at and that isn't there yet. */
 class Absent { readonly va: number; constructor(va: number) { this.va = va; } }
-export interface UnderWay { tid: number; calls: Omit<Open, "spec">[] }
+export interface UnderWay { tid: number; calls: Omit<Open, "spec" | "va">[] }
 
 export class Calls {
 	readonly stats: CallStats = { calls: 0, cut: 0, cutBytes: 0, unknown: 0, noData: 0, sharedMaps: 0, open: 0 };
@@ -146,13 +167,19 @@ export class Calls {
 
 	#gate: Gate | undefined; #held = new Map<number, Held>();
 
-	constructor(memory: any, maxData: number, emit: (c: Call) => void, now: () => number = () => 0, gate?: Gate) { this.#gate = gate; this.#now = now; this.#u8 = new Uint8Array(memory.buffer); this.#dv = new DataView(memory.buffer); this.#max = maxData; this.#emit = emit; }
+	#sys: System; #where: ((va: number) => number) | undefined;
+	/** `gate`: only on rekernel's own kernel, which looks at the registers again. `where`: finds the page of an address, for a machine that has other page tables than the emulator's. */
+	constructor(memory: any, maxData: number, emit: (c: Call) => void, now: () => number = () => 0, gate?: Gate, sys: System = LINUX, where?: (va: number) => number) { this.#sys = sys; this.#where = where; this.#gate = gate; this.#now = now; this.#u8 = new Uint8Array(memory.buffer); this.#dv = new DataView(memory.buffer); this.#max = maxData; this.#emit = emit; }
 
 	// ---- from the observer ---------------------------------------------------------------------------------------------------
 	/** The memory of the program that runs, if it is one compiled ahead of time: its addresses are in that, and not in the machine's. */
 	own: (() => Uint8Array) | undefined;
 	/** Write into that. */
 	put: ((at: number, b: Uint8Array) => void) | undefined;
+	/** The machine's memory is another object after it has grown, and its registers stand somewhere else. */
+	look(memory: any, x: number): void { if (this.#u8.buffer !== memory.buffer) { this.#u8 = new Uint8Array(memory.buffer); this.#dv = new DataView(memory.buffer); } this.#x = x; }
+	/** Does a return to a program of this process, or by this thread, tell anything? */
+	awaits(tid: number, tgid: number): boolean { return this.#fresh.has(tgid) || !!this.#open.get(tid)?.length; }
 	task(tid: number, tgid: number, want: boolean): void { this.#tid = tid; this.#tgid = tgid; this.#want = want; }
 	/** exec: the next entry of this process is at its first instruction, with its arguments on the stack. */
 	exec(tgid: number): void {
@@ -165,7 +192,7 @@ export class Calls {
 	/** A thread has ended. A call that it was in never returns. */
 	ended(tid: number): void { for (const o of this.#open.get(tid) ?? []) this.#never(o); this.#open.delete(tid); this.#held.delete(tid); }
 	#never(o: Open): void { this.#undo(o); o.c.killed = true; if (o.want) this.stats.open++; this.#finish(o); }
-	child(parent: number, tgid: number, shared: boolean, sameFolder = false): void { const f = this.#of(parent), g = new Files(); g.fd = f.fd; g.fs = f.fs; if (!shared) g.ownFd(); if (!sameFolder) g.ownFs(); this.#files.set(tgid, g); }
+	child(parent: number, tgid: number, shared: boolean, sameFolder = false): void { const f = this.#of(parent), g = new Files(); g.fd = f.fd; g.fs = f.fs; if (!shared) g.ownFd(); if (!shared) this.#sys.fork?.(g); if (!sameFolder) g.ownFs(); this.#files.set(tgid, g); }
 	/** From the kernel's telemetry: it has run this call. One that a seccomp filter of the program answers isn't there, and has done nothing. It comes before anybody can use what the call changed, and the return can come after. */
 	ran(tid: number, nr: number, ret: number): void {
 		const o = this.#open.get(tid)?.at(-1);
@@ -180,12 +207,15 @@ export class Calls {
 	#begin(o: Open): void {
 		const { nr } = o.c, a = o.c.args.map(i32), { fd } = this.#of(o.c.tgid), out = (n: number): boolean => { const e = fd.get(n); if (e) o.was!.push([n, e]); return fd.delete(n); };
 		o.did = undefined; o.tracked = false; o.was = [];
+		if (this.#sys.track) return; // another system: other numbers, and it says itself what a call does
+		if (this.#where) o.lost = true; // a kernel that nobody has changed has no telemetry
 		if (nr === 57) out(a[0]!);
 		else if (nr === 436 && !a[2]) { for (const n of [...fd.keys()]) if (n >= a[0]! >>> 0 && n <= a[1]! >>> 0) out(n); }
 		else if (nr === 24 && a[0] !== a[1] && out(a[1]!)) fd.set(a[1]!, { name: o.c.files[0], cloexec: !!(a[2]! & 0o2000000) });
 	}
 	/** It didn't: it failed, or the kernel never had it. */
 	#undo(o: Open): void {
+		if (this.#sys.track) return;
 		if (o.did !== undefined ? o.did >= 0 || o.c.nr !== 24 : o.lost) return;
 		const { fd } = this.#of(o.c.tgid);
 		for (const [n, e] of o.was ?? []) if (o.c.nr === 24 ? fd.get(n)?.name === o.c.files[0] : !fd.has(n)) fd.set(n, e);
@@ -204,8 +234,8 @@ export class Calls {
 		});
 	}
 	/** The calls under way, as plain data, for a machine restored from a snapshot taken now. */
-	underWay(): UnderWay[] { return [...this.#open].filter(([, l]) => l.length).map(([tid, l]) => ({ tid, calls: structuredClone(l.map(({ spec: _, ...o }) => o)) })); }
-	goOn(k: UnderWay[]): void { for (const { tid, calls } of k) this.#open.set(tid, structuredClone(calls).map((o) => ({ ...o, spec: SPEC.get(o.c.nr) }))); }
+	underWay(): UnderWay[] { return [...this.#open].filter(([, l]) => l.length).map(([tid, l]) => ({ tid, calls: structuredClone(l.map(({ spec: _, va: __, ...o }) => o)) })); }
+	goOn(k: UnderWay[]): void { for (const { tid, calls } of k) this.#open.set(tid, structuredClone(calls).map((o) => ({ ...o, va: o.c.args.map(at48), spec: this.#sys.spec.get(o.c.nr) }))); }
 	/** Calls that the gate has answered and whose thread hasn't heard yet. The same, for a restored machine. */
 	held(): Held[] { return structuredClone([...this.#held.values()]); }
 	hold(h: Held[]): void { for (const x of structuredClone(h)) this.#held.set(x.tid, x); }
@@ -220,10 +250,10 @@ export class Calls {
 		if (held) { this.#held.delete(this.#tid); if (this.#settle(held)) return; }
 		// The kernel starts a program with every register 0 but SP and PC. Without that check, an exec that a restored machine still
 		// has in its telemetry would be taken for one that comes now, and whatever is on the stack for a list of arguments.
-		if (this.#fresh.size && this.#fresh.delete(this.#tgid) && this.#blank()) {
-			// exec doesn't return. Text of its arguments that wasn't in memory at the call is in "start", which comes next.
+		if (this.#fresh.size && this.#fresh.delete(this.#tgid) && (this.#where || this.#blank())) {
+			// exec doesn't return. Text of its arguments that wasn't in memory at the call is in "start", which comes next. The path that it was given isn't.
 			// A thread that isn't the first gets the number of the first by it, which is gone.
-			for (const l of this.#open.values()) if (l[0]?.c.tgid === this.#tgid) for (const o of l.splice(0)) { if (o.c.nr === 221 || o.c.nr === 281) o.c.cut = 0; this.#finish(o); }
+			for (const l of this.#open.values()) if (l[0]?.c.tgid === this.#tgid) for (const o of l.splice(0)) { if ([221, 281].includes(this.#sys.as(o.c.nr))) o.c.cut = o.names.length; this.#finish(o); }
 			this.#start();
 			return;
 		}
@@ -246,12 +276,12 @@ export class Calls {
 		if (ev !== 1 || this.#held.has(this.#tid)) return;
 		const pc = this.#num(32) - 4, sp = this.#num(31), list = this.#open.get(this.#tid) ?? [];
 		this.#open.set(this.#tid, list);
-		const nr = i32(this.#reg(8)), spec = SPEC.get(nr), args = [0, 1, 2, 3, 4, 5].map((i) => this.#reg(i));
+		const sys = this.#sys, x8 = i32(this.#reg(8)), by = +!!sys.direct?.(x8, this.#reg(0)), nr = by ? i32(this.#reg(0)) : x8, as = sys.as(nr), spec = sys.spec.get(nr), args = Array.from({ length: sys.args - by }, (_, i) => this.#reg(i + by));
 		// A handler runs below what it interrupted, or on a stack of its own. So whoever calls from the same place on the stack is back in the program itself.
 		let top: Open | undefined, again = false;
 		while ((top = list[list.length - 1]) && top.sp === sp) {
 			again = !!top.again && top.pc === pc;
-			if (again && (nr === 128 || (top.c.nr === nr && args.every((v, i) => v === top!.c.args[i])))) break;
+			if (again && ((nr === 128 && sys === LINUX) || (top.c.nr === nr && args.every((v, i) => v === top!.c.args[i])))) break;
 			list.pop();
 			// A handler has made another call of it: the first one never returned to the program, and says EINTR here. Or a handler jumped out of it, with siglongjmp().
 			if (again) { top.c.ret = BigInt(-EINTR); this.#finish(top); again = false; } else this.#never(top);
@@ -268,36 +298,43 @@ export class Calls {
 			return;
 		}
 		const c: Call = { name: spec?.name ?? `call_${nr}`, nr, at: icount - 1, end: icount, t: this.#now(), done: -1, tid: this.#tid, tgid: this.#tgid, args, paths: [], files: [], given: [], got: [], cut: 0, noData: !spec, restarted: 0 };
-		const o: Open = { c, spec, pc, sp, want: this.#want, late: [], names: [], ns: args.map(Number), room: this.#u8.length, len: 0, passed: said?.passed };
-		if (nr === 139) { this.#finish(o); return; } // rt_sigreturn goes back to where the signal came
+		const o: Open = { c, spec, pc, sp, want: this.#want, late: [], names: [], ns: args.map(Number), va: args.map(at48), room: this.#u8.length, len: 0, passed: said?.passed };
+		if (as === 139) { this.#finish(o); return; } // rt_sigreturn goes back to where the signal came
 		const f = this.#of(this.#tgid), dir = (i: number): string | undefined => (i32(args[i]!) === AT_FDCWD ? f.cwd : f.fd.get(i32(args[i]!))?.name);
 		if (spec?.fd) c.files.push(f.fd.get(i32(args[0]!))?.name);
 		for (const op of spec?.ops ?? []) {
-			const p = o.ns[op.n]!;
+			const p = o.va[op.n]!;
 			if (op.k === "g") { c.files.push(f.fd.get(i32(args[op.n]!))?.name); continue; }
 			if (op.k === "p" || op.k === "P") {
-				const s = p ? this.#str(p) : "", at = op.k === "P" ? dir(op.n - 1) : f.cwd;
+				const s = p && !(p === 1 && sys.track) ? this.#str(p) : "", at = op.k === "P" ? dir(op.n - 1) : f.cwd;
 				if (s === undefined) { c.cut++; o.names.push({ i: c.files.length, p: c.paths.length, at: p, dir: at }); }
 				c.paths.push(s ?? "");
 				c.files.push(s === undefined ? undefined : this.#rooted(nr, args) ? inside(at, s) : s || op.k === "p" ? resolve(at, s) : at);
 			}
 			if (op.k === "x" && (op.n < 0 || p)) c.noData = true;
 			if (op.k === "c") {
-				const how = BY[nr]![o.ns[op.n]!], at = o.ns[op.n + 1]!;
-				if (nr === 167 && o.ns[0] === 15) { if (o.want) this.#text(o, at); } // PR_SET_NAME
-				else if (nr === 167 && o.ns[0] === 0x53564d41) { if (o.want) this.#text(o, o.ns[4]!); } // PR_SET_VMA: a name for memory
-				else if (!how) c.noData ||= at >= PAGE || (nr === 167 && o.ns.slice(2, 5).some((v) => v >= PAGE));
+				const how = this.#how(o, op), at = o.va[op.n + 1]!;
+				if (as === 167 && o.ns[0] === 15) { if (o.want) this.#text(o, at); } // PR_SET_NAME
+				else if (as === 167 && o.ns[0] === 0x53564d41) { if (o.want) this.#text(o, o.va[4]!); } // PR_SET_VMA: a name for memory
+				else if (!how) c.noData ||= at >= PAGE || (as === 167 && o.ns.slice(2, 5).some((v) => v >= PAGE));
 				else if (o.want && how[0]) this.#take(o, c.given, at, how[0]);
+				if (how && !sys.by[nr]![o.ns[op.n]!] && how[0] + how[1]) c.noData = true; // a structure may point to more
 				continue;
 			}
 			if (op.k === "u") { // WAIT, LOCK_PI, WAIT_BITSET, WAIT_REQUEUE_PI, LOCK_PI2: only these have a timeout there
-				if (o.want && [0, 6, 9, 11, 13].includes(Number(args[1]! & 127n)) && o.ns[3]) this.#take(o, c.given, o.ns[3]!, 16);
+				if (o.want && [0, 6, 9, 11, 13].includes(Number(args[1]! & 127n)) && o.ns[3]) this.#take(o, c.given, o.va[3]!, 16);
+				continue;
+			}
+			if (op.k === "U") { // the time to wait, of the operations that have one
+				const n = o.ns[1]! % 256;
+				if (o.want && [2, 5, 8, 11, 12, 13, 15, 17, 19, 23].includes(n) && o.ns[4]) this.#take(o, c.given, o.va[4]!, n === 8 ? 16 : Math.max(16, Math.min(40, o.ns[3]!)));
 				continue;
 			}
 			if (!o.want || !p) continue;
-			if (op.k === "l") { const n = this.#read(o.ns[op.n + 1]!, 4); o.len = n ? new DataView(n.buffer).getUint32(0, true) : -1; }
+			if (op.k === "w" || op.k === "z") this.#take(o, c.given, p, (o.ns[op.x]! % 2 ** 32) * (op.k === "w" ? 4 : 64));
+			else if (op.k === "l") { const n = this.#read(o.va[op.n + 1]!, 4); o.len = n ? new DataView(n.buffer).getUint32(0, true) : -1; }
 			else if (op.k === "t") this.#text(o, p);
-			else if (op.k === "k") { const b = this.#read(p, 16), at = b ? Number(new DataView(b.buffer).getBigUint64(0, true)) : 0; if (!b) c.cut++; if (at) this.#take(o, c.given, at, 8); }
+			else if (op.k === "k") { const b = this.#read(p, 16), at = b ? at48(new DataView(b.buffer).getBigUint64(0, true)) : 0; if (!b) c.cut++; if (at) this.#take(o, c.given, at, 8); }
 			else if (op.k === "e") this.#take(o, c.given, p, Math.ceil(Math.max(0, i32(args[0]!)) / 64) * 8);
 			else if (op.k === "n") this.#take(o, c.given, p, o.ns[0]! * op.x);
 			else if (op.k === "i") this.#take(o, c.given, p, o.ns[op.x]!);
@@ -306,16 +343,16 @@ export class Calls {
 			else if (op.k === "v") for (const [a, n] of this.#iov(o, p, o.ns[op.n + 1]! % 2 ** 32)) this.#take(o, c.given, a, n);
 			else if (op.k === "m") this.#msg(o, c.given, p, Infinity);
 			else if (op.k === "a") for (let i = 0; i < 4096; i++) {
-				const q = this.#read(p + 8 * i, 8), a = q ? Number(new DataView(q.buffer).getBigUint64(0, true)) : 0;
+				const q = this.#read(p + 8 * i, 8), a = q ? at48(new DataView(q.buffer).getBigUint64(0, true)) : 0;
 				if (!q) c.cut++;
 				if (!a) break;
 				const s = this.#str(a);
 				if (s === undefined || i === 4095) c.cut++; else c.given.push(new TextEncoder().encode(s));
 			}
 		}
-		if (o.want && nr === 207 && Number(args[3]) & 0x20) o.before = this.#read(o.ns[1]!, Math.min(o.ns[2]!, 65536), true);
-		if (nr === 435) { const b = this.#read(o.ns[0]!, 8); if (b) o.flags = new DataView(b.buffer).getUint32(0, true); }
-		if (nr === 93 || nr === 94 || (said?.verdict && this.#answer(o, said.verdict))) { this.#finish(o); return; }
+		if (o.want && as === 207 && Number(args[3]) & sys.trunc) o.before = this.#read(o.va[1]!, Math.min(o.ns[2]!, 65536), true);
+		if (as === 435) { const b = this.#read(o.va[0]!, 8); if (b) o.flags = new DataView(b.buffer).getUint32(0, true); }
+		if (as === 93 || as === 94 || (said?.verdict && this.#answer(o, said.verdict))) { this.#finish(o); return; }
 		if (!said?.verdict) this.#begin(o);
 		list.push(o);
 	}
@@ -412,7 +449,7 @@ export class Calls {
 		return undefined; // longer than any that the kernel takes
 	}
 	/** openat2() with RESOLVE_IN_ROOT. */
-	#rooted(nr: number, args: bigint[]): boolean { const b = nr === 437 && Number(args[3]!) >= 24 ? this.#read(Number(args[2]!), 24) : undefined; return !!b && !!(b[16]! & 0x10); }
+	#rooted(nr: number, args: bigint[]): boolean { const b = this.#sys === LINUX && nr === 437 && Number(args[3]!) >= 24 ? this.#read(Number(args[2]!), 24) : undefined; return !!b && !!(b[16]! & 0x10); }
 	#filesOf(nr: number, args: bigint[]): (string | undefined)[] {
 		if (nr === 279) return []; // a label
 		if (nr === 435) this.#bytes(Number(args[0]!), 8); // clone3: its flags say what the child shares
@@ -465,18 +502,21 @@ export class Calls {
 
 	// ---- results ---------------------------------------------------------------------------------------------------------------
 	#done(o: Open): void {
-		const c = o.c, ret = BigInt.asIntN(64, this.#reg(0)), r = Number(ret), ok = r >= 0 || r < -4095, a = o.ns;
+		const c = o.c, sys = this.#sys, as = sys.as(c.nr), ret = BigInt.asIntN(64, sys.ret ? sys.ret(c.nr, this.#reg(0), this.#num(33)) : this.#reg(0)), r = Number(ret), ok = r >= 0 || r < -4095, a = o.ns, va = o.va;
 		c.ret = ret; c.end = this.#n; c.done = this.#now();
 		for (const l of o.late) { const had = l.list[l.i]!.length, b = this.#read(l.at, Math.min(l.n, had + o.room), true)!; if (b.length > had) { l.list[l.i] = b; c.cut -= b.length - had; o.room -= b.length - had; } }
 		for (const l of o.names) { const s = this.#str(l.at); if (s !== undefined) { c.paths[l.p] = s; c.files[l.i] = resolve(l.dir, s); c.cut--; } }
 		if (c.rule !== undefined) { if (!ok) c.got = []; this.#finish(o); return; } // nothing was opened, closed or moved
-		if (o.lost) o.did ??= r;
-		if (!o.tracked && o.did !== undefined) this.#track(o, o.did);
+		if (sys.track) sys.track(c, r, ok, this.#of(c.tgid), new Set(this.#files.values()), (va, n) => this.#read(va, n));
+		else {
+			if (o.lost) o.did ??= r;
+			if (!o.tracked && o.did !== undefined) this.#track(o, o.did);
+		}
 		if (o.want && (ok || r === -EINTR)) for (const op of o.spec?.ops ?? []) {
-			const p = a[op.n]!;
-			if (op.k === "y" ? p : op.k === "j" && !ok && p && !(c.nr === 115 && a[1]! & 1)) this.#take(o, c.got, p, op.x, true);
+			const p = va[op.n]!;
+			if (op.k === "y" ? p : op.k === "j" && !ok && p && !(as === 115 && a[1]! & 1)) this.#take(o, c.got, p, op.x, true);
 			if (!ok) continue;
-			if (op.k === "c") { const n = BY[c.nr]![a[op.n]!]?.[1]; if (n) this.#take(o, c.got, a[op.n + 1]!, n, true); }
+			if (op.k === "c") { const n = this.#how(o, op)?.[1]; if (n) this.#take(o, c.got, va[op.n + 1]!, n, true); }
 			else if (op.k === "q" && r > 0) this.#born(o);
 			if (!p) continue;
 			if (op.k === "o") {
@@ -487,22 +527,26 @@ export class Calls {
 			else if (op.k === "e") this.#take(o, c.got, p, Math.ceil(Math.max(0, i32(c.args[0]!)) / 64) * 8, true);
 			else if (op.k === "N") { if (r > 0 && a[0]) this.#take(o, c.got, p, r * op.x, true); }
 			else if (op.k === "O") { if (r > 0) this.#take(o, c.got, p, r * op.x, true); }
-			else if (op.k === "s") { if (c.nr !== 260 || r > 0) this.#take(o, c.got, p, op.x, true); }
+			else if (op.k === "s") { if (as !== 260 || r > 0) this.#take(o, c.got, p, op.x, true); }
 			else if (op.k === "b") this.#take(o, c.got, p, (a[op.x]! % 2 ** 32) * 8, true);
 			else if (op.k === "V") { let left = r; for (const [q, n] of this.#iov(o, p, a[op.n + 1]! % 2 ** 32)) { if (left <= 0) break; this.#take(o, c.got, q, Math.min(n, left), true); left -= n; } }
 			else if (op.k === "M") this.#msg(o, c.got, p, r);
-			else if (op.k === "l") { const n = this.#read(a[op.n + 1]!, 4); const has = n ? new DataView(n.buffer).getUint32(0, true) : 0; if (o.len < 0 || !n) c.cut++; else if (has > o.len) c.noData = true; else seen.got?.(a[op.n + 1]!, 4); if (n) this.#take(o, c.got, p, o.len < 0 ? has : Math.min(o.len, has), true); }
+			else if (op.k === "B") this.#take(o, c.got, p, a[op.x]!, true);
+			else if (op.k === "T") { const s = this.#str(p); if (s === undefined) c.cut++; else c.got.push(new TextEncoder().encode(s)); }
+			else if (op.k === "l") { const n = this.#read(va[op.n + 1]!, 4); const has = n ? new DataView(n.buffer).getUint32(0, true) : 0; if (o.len < 0 || !n) c.cut++; else if (has > o.len) c.noData = true; else seen.got?.(va[op.n + 1]!, 4); if (n) this.#take(o, c.got, p, o.len < 0 ? has : Math.min(o.len, has), true); }
 		}
 		this.#finish(o);
 	}
+	/** What the request moves in and out. */
+	#how(o: Open, op: Op): [number, number] | undefined { const { nr } = o.c, n = o.ns[op.n]!; return this.#sys.by[nr]![n] ?? this.#sys.request?.(nr, n % 2 ** 32); }
 	/** clone and clone3 with CLONE_PIDFD or CLONE_PARENT_SETTID. */
 	#born(o: Open): void {
 		const three = o.c.nr === 435, s = three ? o.c.given[0] : undefined;
 		if (three && !(s && s.length >= 40)) { o.c.cut++; return; }
 		const d = three ? new DataView(s!.buffer, s!.byteOffset) : undefined, flags = three ? d!.getUint32(0, true) : o.ns[0]! % 2 ** 32;
 		if (three && s!.length >= 80 && d!.getUint32(72, true)) o.c.noData = true; // the numbers it asked for
-		if (flags & 0x1000) this.#take(o, o.c.got, three ? Number(d!.getBigUint64(8, true)) : o.ns[2]!, 4, true);
-		if (flags & 0x100000) this.#take(o, o.c.got, three ? Number(d!.getBigUint64(24, true)) : o.ns[2]!, 4, true);
+		if (flags & 0x1000) this.#take(o, o.c.got, three ? at48(d!.getBigUint64(8, true)) : o.va[2]!, 4, true);
+		if (flags & 0x100000) this.#take(o, o.c.got, three ? at48(d!.getBigUint64(24, true)) : o.va[2]!, 4, true);
 	}
 	#text(o: Open, p: number): void { const s = p ? this.#str(p) : ""; if (s === undefined) o.c.cut++; else o.c.given.push(new TextEncoder().encode(s)); }
 	#finish(o: Open): void {
@@ -512,7 +556,7 @@ export class Calls {
 		if (!o.spec) s.unknown++;
 		if (c.noData) s.noData++;
 		if (c.cut > 0) { s.cut++; s.cutBytes += c.cut; }
-		if (c.nr === 222 && (Number(c.args[2]) & 2) && (Number(c.args[3]) & 1)) s.sharedMaps++;
+		if (this.#sys.as(c.nr) === 222 && (Number(c.args[2]) & 2) && (Number(c.args[3]) & 1)) s.sharedMaps++;
 		this.#emit(c);
 	}
 	#track(o: Open, r: number): void {
@@ -530,6 +574,7 @@ export class Calls {
 			case 268: if (a[1]! & 0x20000 || (!a[1] && !/\/(cgroup|ipc|net|(pid|time)(_for_children)?|user|uts)$/.test(f.fd.get(a[0]!)?.name ?? ""))) f.cwd = "/"; break; // setns: into other mounts, and there one stands at the top
 			case 49: f.cwd = c.files[0]; break;
 			case 50: f.cwd = c.files[0]; break;
+			case 51: f.cwd = rooted(f.cwd, c.files[0]); break;
 			case 20: put(r, "[epoll]", !!(a[0]! & X)); break;
 			case 19: put(r, "[eventfd]", !!(a[1]! & X)); break;
 			case 85: put(r, "[timerfd]", !!(a[1]! & X)); break;
@@ -542,7 +587,7 @@ export class Calls {
 				break;
 			}
 			case 59: case 199: {
-				const b = this.#read(Number(c.args[c.nr === 59 ? 0 : 3]!), 8), what = c.nr === 59 ? "pipe" : "socket";
+				const b = this.#read(at48(c.args[c.nr === 59 ? 0 : 3]!), 8), what = c.nr === 59 ? "pipe" : "socket";
 				if (b) { const d = new DataView(b.buffer), e = !!(a[1]! & X); put(d.getInt32(0, true), `[${what} ${c.at} a]`, e); put(d.getInt32(4, true), `[${what} ${c.at} b]`, e); }
 				break;
 			}
@@ -553,14 +598,14 @@ export class Calls {
 	#start(): void {
 		if (!this.#want) return;
 		const c: Call = { name: "start", nr: -2, at: this.#n, end: this.#n, t: this.#now(), done: this.#now(), tid: this.#tid, tgid: this.#tgid, args: [], paths: [], files: [], given: [], got: [], cut: 0, noData: false, restarted: 0 };
-		let p = this.#num(31);
+		let p = this.#num(this.#sys.start);
 		let end = false; // of what can be read: nothing after it means anything
 		const word = (): number => { const b = end ? undefined : this.#read(p, 8); p += 8; if (!b) { if (!end) c.cut += 8; end = true; return 0; } return Number(new DataView(b.buffer).getBigUint64(0, true)); };
 		const argc = word();
 		for (let i = 0; i < argc && !end; i++) { const s = this.#str(word()); if (s === undefined) c.cut++; else c.paths.push(s); }
 		word();
 		for (let q; (q = word());) { const s = this.#str(q); if (s === undefined) c.cut++; else c.given.push(new TextEncoder().encode(s)); }
-		for (let k; (k = word());) { const v = word(); if (k === 25) { const b = this.#read(v, 16); if (b) c.got.push(b); else c.cut += 16; } }
+		for (let k; (k = word());) { const v = word(); if (k === this.#sys.random) { const b = this.#read(v, 16); if (b) c.got.push(b); else c.cut += 16; } }
 		this.stats.calls++; if (c.cut) { this.stats.cut++; this.stats.cutBytes += c.cut; }
 		this.#emit(c);
 	}
@@ -575,6 +620,7 @@ export class Calls {
 		return true;
 	}
 	#page(va: number, need = 0n): number {
+		if (this.#where) return this.#where(va);
 		const base = Number(this.#dv.getBigUint64(this.#cpu, true));
 		let table = Number(this.#dv.getBigUint64(this.#cpu + 8, true));
 		for (let level = 3; level >= 0; level--) {
@@ -626,13 +672,13 @@ export class Calls {
 		const b = this.#read(p, 16 * n);
 		if (!b) { o.c.cut++; return []; }
 		const d = new DataView(b.buffer);
-		return Array.from({ length: b.length / 16 }, (_, i) => [Number(d.getBigUint64(16 * i, true)), Number(d.getBigUint64(16 * i + 8, true))]);
+		return Array.from({ length: b.length / 16 }, (_, i) => [at48(d.getBigUint64(16 * i, true)), Number(d.getBigUint64(16 * i + 8, true))]);
 	}
 	#msg(o: Open, list: Uint8Array[], p: number, left: number): void {
-		const h = this.#read(p, 56);
+		const { size, flags, short } = this.#sys.msg, h = this.#read(p, size);
 		if (!h) { o.c.cut++; return; }
-		const d = new DataView(h.buffer), u = (i: number): number => Number(d.getBigUint64(i, true));
-		if ((u(0) && d.getUint32(8, true)) || (u(32) && u(40)) || (left !== Infinity && d.getUint32(48, true) & ~0x40000000)) o.c.noData = true; // an address, control data, MSG_TRUNC and its like
-		for (const [a, n] of this.#iov(o, u(16), u(24))) { if (left <= 0) break; this.#take(o, list, a, Math.min(n, left), left !== Infinity); left -= n; }
+		const d = new DataView(h.buffer), u = (i: number): number => Number(d.getBigUint64(i, true)), count = (i: number): number => (short ? d.getUint32(i, true) : u(i));
+		if ((u(0) && d.getUint32(8, true)) || (u(32) && count(40)) || (left !== Infinity && d.getUint32(flags, true) & ~(short ? 0x40000 : 0x40000000))) o.c.noData = true; // an address, control data, MSG_TRUNC and its like
+		for (const [a, n] of this.#iov(o, at48(d.getBigUint64(16, true)), count(24))) { if (left <= 0) break; this.#take(o, list, a, Math.min(n, left), left !== Infinity); left -= n; }
 	}
 }

@@ -5,7 +5,7 @@ rekernel runs Linux, FreeBSD and illumos in WebAssembly. Runs are deterministic:
 It is inspired by [unkernel](https://github.com/pithings/unkernel), which compiles a patched Linux to WebAssembly. There are two parts:
 
 - [`engine/library`](engine/library/README.md) runs arm64 Linux programs on unkernel's kernel, from TypeScript. We added tracing, profiling, fault injection and AOT compilation for C.
-- [`engine/multi-os`](engine/multi-os/README.md) is an arm64 computer written in Rust. It boots unmodified Linux and FreeBSD kernels, and [Richard Lowe's arm64 port](engine/multi-os/illumos/README.md) of illumos. It is newer, and you run it with scripts.
+- [`engine/multi-os`](engine/multi-os/README.md) is an arm64 computer written in Rust. It boots unmodified Linux and FreeBSD kernels, and [Richard Lowe's arm64 port](engine/multi-os/illumos/README.md) of illumos. It is newer, and you run it with scripts. The library also runs [Linux and FreeBSD on it](engine/library/kernels/README.md).
 
 ## Try it
 

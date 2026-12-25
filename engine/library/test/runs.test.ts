@@ -8,9 +8,10 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { type Event, RUN, type World, type WorldSpec, explain, loadKernel, loadSnapshot, replay } from "../src/node.ts";
-import { boot, busy, busybox, drive, flakyTest, guest, kv, one, state, tar } from "./help.ts";
+import { DISK, boot, busy, busybox, closer, drive, flakyTest, guest, kv, mib, one, state, tar, whenUp } from "./help.ts";
 
-const file = new URL("runs.json", import.meta.url), programs = "The programs aren't the ones that runs.json was made with: another version of Go builds others.";
+// Each kernel has a file of its own.
+const { whole: folder, os } = await loadKernel(), file = new URL(folder ? `runs-${os}.json` : "runs.json", import.meta.url), programs = "The programs aren't the ones that runs.json was made with: another version of Go builds others.";
 interface Kept { run: number; kernel: string; programs: string; runs: Record<string, { machines: string; events: string; count: number; recipe: string; state: string }> }
 const hash = (s: string | Uint8Array): string => createHash("sha256").update(s).digest("hex").slice(0, 16);
 /** Everything that events say, as a line of text and field by field. */
@@ -20,15 +21,15 @@ const twins = (): WorldSpec => ({ machines: { a: { run: "echo up; ping -c 4 -i 0
 /** What the others leave out: three machines, a root, failing disks, corrupted frames, comparisons, going back, bytes and back. */
 const rest = (): WorldSpec => ({
 	machines: {
-		a: { root: tar({ "bin/sh": busybox(), "bin/busybox-a": busybox(), "etc/motd": "hi\n" }), disk: true, memory: 64, faults: { disk: { read: "70us", error: 0.01, slow: { chance: 0.1, upTo: "2ms" } } },
+		a: { root: tar({ "bin/sh": busybox(), "bin/busybox-a": busybox(), "etc/motd": "hi\n" }), disk: true, memory: mib(64), faults: { disk: { read: "70us", error: 0.01, slow: { chance: 0.1, upTo: "2ms" } } },
 			run: "for i in 1 2; do while :; do busybox-a dd if=/bin/busybox-a of=/data/$i bs=4k count=8 oflag=direct conv=notrunc 2>/dev/null; done & done; while :; do echo x >> /data/x; busybox-a fsync /data/x; done" },
 		b: { files: { "/etc/x": { data: "x", mode: 0o600 } }, run: "sh -c 'kill -9 $$'; false; ping -i 0.0003 a & while :; do /bin/true; sleep 0.002; done", faults: { interrupt: { every: "2ms" } } }, c: { run: "for i in 1 2 3 4; do ping -i 0.0002 b & done; wait" },
 	},
 	network: { latency: "100us", jitter: "50us", loss: 0.02, duplicate: 0.1, corrupt: 0.2, slow: { chance: 0.1, upTo: "1ms" }, links: { "c>b": { slow: { chance: 0.5, upTo: "1ms" } } } },
-	watch: { compare: ["/bin/busybox"], data: 100 },
+	watch: closer({ compare: ["/bin/busybox"], data: 100 }),
 });
 async function driveRest(w: World): Promise<World> {
-	await w.run({ until: "9ms" });
+	await w.run({ until: whenUp("9ms") });
 	await w.powerCut("a", { mode: "keep" });
 	await w.partition("b", ["a", "c"]);
 	await w.run({ for: "3ms" });
@@ -54,7 +55,7 @@ const far = (): WorldSpec => ({
 	network: { latency: "5ms", jitter: "2ms" },
 });
 async function driveFar(w: World): Promise<World[]> {
-	await w.run({ until: "20ms" });
+	await w.run({ until: whenUp("20ms") });
 	await w.partition("a", "b");
 	await w.run({ for: "3ms" });
 	const cut = await w.snapshot(), one = await cut.branch();
@@ -68,10 +69,10 @@ async function driveFar(w: World): Promise<World[]> {
 /** Machines that mostly wait, so that much is done at one moment of the world's clock; and many requests to a disk that fails often. */
 const quiet = (): WorldSpec => ({ machines: { d: { disk: true, files: { "/bin/guest": guest } }, e: { disk: true, faults: { disk: { error: 0.02, slow: { chance: 0.05, upTo: "300us" } } } } } });
 async function driveQuiet(w: World): Promise<World[]> {
-	await w.exec("e", "dd if=/dev/wda of=/dev/null bs=4k count=2000 iflag=direct conv=noerror 2>&1 | wc -l");
+	await w.exec("e", `dd if=${DISK} of=/dev/null bs=4k count=2000 iflag=direct conv=noerror 2>&1 | wc -l`);
 	await w.exec("d", "dd if=/dev/zero of=/data/f bs=4k count=40; sync");
 	// The superblock, which is never torn, before other writes, which are: so how it is drawn shows in them.
-	const block = "for i in 1 2 3 4 5 6 7 8; do dd if=/dev/wda of=/dev/wda bs=4k count=1 iflag=direct oflag=direct conv=notrunc; done 2>/dev/null; ";
+	const block = `for i in 1 2 3 4 5 6 7 8; do dd if=${DISK} of=${DISK} bs=4k count=1 iflag=direct oflag=direct conv=notrunc; done 2>/dev/null; `;
 	for (const [i, mode] of (["keep", "drop", "torn"] as const).entries()) {
 		await w.run({ for: "50ms" });
 		await w.exec("d", `${block}dd if=/bin/busybox of=/data/f bs=4k count=40 skip=${40 * i + 4} oflag=direct conv=notrunc 2>&1`);
@@ -95,7 +96,9 @@ async function driveEnds(w: World): Promise<World> {
 	await w.run({ for: "3ms" });
 	return w;
 }
-const all: [string, () => WorldSpec, number][] = [["one machine, seed 1", one, 1], ["two machines, seed 1", busy, 1], ["two machines, seed 2", busy, 2], ["twins, with all defaults", twins, 1], ["three machines and the rest", rest, "a/b@c%" as any], ["two machines far apart", far, 1], ["two machines that wait", quiet, 1], ["a machine that ends", ends, 1]];
+// One read of the disk in a hundred fails, and with the first seed the stock kernel can't mount it.
+const luck = (folder ? "a/b@c%1" : "a/b@c%") as any;
+const all: [string, () => WorldSpec, number][] = [["one machine, seed 1", one, 1], ["two machines, seed 1", busy, 1], ["two machines, seed 2", busy, 2], ["twins, with all defaults", twins, 1], ["three machines and the rest", rest, luck], ["two machines far apart", far, 1], ["two machines that wait", quiet, 1], ["a machine that ends", ends, 1]];
 
 const make = async (spec: WorldSpec, seed: number): Promise<Kept["runs"][string]> => {
 	if (spec.network?.latency === "5ms") {
@@ -115,7 +118,7 @@ const make = async (spec: WorldSpec, seed: number): Promise<Kept["runs"][string]
 		return { machines: recipe.machines, events: hash(whole([...b.events, ...w.events]) + JSON.stringify([b.unseen, w.unseen])), count: b.events.length + w.events.length, recipe: JSON.stringify(recipe), state: await state(w) };
 	}
 	const w = await boot({ ...spec, seed });
-	if (w.machines[0] === "a") await w.run({ until: "20ms" }); else await drive(w);
+	if (w.machines[0] === "a") await w.run({ until: whenUp("20ms") }); else await drive(w);
 	const drawn = w.random(1e9), s = await w.snapshot(), b = await s.branch({ seed: "branch", ...(w.machines.length > 1 ? { network: { latency: "1ms", loss: 0.05 } } : {}), faults: { [w.machines[0]!]: { interrupt: { every: "300us", upTo: "1ms" } } } });
 	await b.exec(w.machines[0]!, "echo $RANDOM $(date +%s%N); wget -q -O - http://127.0.0.1:8080/x1; flaky.test; true");
 	if (spec.machines[w.machines[0]!]!.disk) {

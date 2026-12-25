@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { Disk, type Scratch } from "../../machine/src/disk.ts";
 import { Prng, contentId } from "../../machine/src/util.ts";
 import { type BranchOptions, Mismatch, type Paged, type World, loadKernel, loadSnapshot } from "../src/node.ts";
-import { boot, state } from "./help.ts";
+import { boot, closer, mib, state } from "./help.ts";
 
 /** Bytes that count how they are read. */
 function counted(b: Uint8Array, id: string): Paged & { read: Paged["read"]; most: number; bytes: number } {
@@ -140,7 +140,7 @@ test("a branch in the memory of another world has nothing of it, and that one is
 		await call;
 		await next.dispose();
 	}
-	const other = await boot({ machines: { m: { memory: 80 } } });
+	const other = await boot({ machines: { m: { memory: mib(80) } } });
 	await assert.rejects(s.branch({ into: other }), /has other machines/);
 	await other.exec("m", "true");
 	await assert.rejects(s.branch({ into: {} as never }), /into is a world/);
@@ -151,7 +151,7 @@ test("a branch in the memory of another world has nothing of it, and that one is
 	await assert.rejects(w.exec("m", "true"));
 });
 test("the same with two machines of different sizes, watched, across a power cut, a rewind, and a snapshot from parts", async () => {
-	const spec = { machines: { a: { memory: 64, disk: image }, b: { memory: 96 } }, watch: { compare: ["/bin/busybox"] } }, w = await boot({ ...spec, seed: 8 });
+	const spec = { machines: { a: { memory: mib(64), disk: image }, b: { memory: mib(96) } }, watch: closer({ compare: ["/bin/busybox"] }) }, w = await boot({ ...spec, seed: 8 });
 	await w.exec("b", "nc -l -p 9 -e cat > /dev/null 2>&1 &");
 	const kept = await w.snapshot(), { head, memory } = kept.parts();
 	const run = async (into?: World, parts = false): Promise<[World, string]> => {

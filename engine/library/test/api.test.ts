@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { type Event, ExecFailed, Mismatch, SnapshotRefused, always, boot, explain, ns, show, sometimes, text } from "../src/node.ts";
 import { seedsOf } from "../src/explore.ts";
 import { untar } from "../src/guest.ts";
-import { one } from "./help.ts";
+import { BOOT, DISK, FREEBSD, OFF, SH, SLEEP, TRUE, one } from "./help.ts";
 
 const plain = { machines: { m: {} } };
 const elf = (machine: number, type = 2): Uint8Array => { const b = new Uint8Array(128); b.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]); b[16] = type; b[18] = machine; return b; };
@@ -15,7 +15,7 @@ describe("running", { concurrency: 4 }, () => {
 		const w = await boot(plain), t = performance.now();
 		assert.deepEqual(await w.exec("m", "echo out; echo err >&2; exit 7"), { code: 7, output: "out\nerr\n" });
 		await w.exec("m", "sleep 3600", { for: "2h" });
-		assert.ok(w.t > ns("1h") && performance.now() - t < 20_000);
+		assert.ok(w.t > ns("1h") && performance.now() - t < (BOOT ? 120_000 : 20_000));
 		const big = await w.exec("m", "seq 20000; printf 'no newline'");
 		assert.equal(big.output, `${Array.from({ length: 20000 }, (_, i) => `${i + 1}\n`).join("")}no newline`);
 		assert.deepEqual(await Promise.all([w.exec("m", "true")]), [{ code: 0, output: "" }]);
@@ -38,24 +38,24 @@ describe("running", { concurrency: 4 }, () => {
 	});
 	test("exec on a machine that has ended says so at once, and a power cut starts it again", async () => {
 		const w = await boot(plain), t = w.t;
-		await assert.rejects(w.exec("m", "poweroff -f"), /has ended \(halt/);
+		await assert.rejects(w.exec("m", OFF), /has ended \(halt/);
 		await assert.rejects(w.exec("m", "true"), /has ended \(halt/);
 		assert.ok(w.t - t < 1e9);
 		await w.powerCut("m");
 		assert.equal((await w.exec("m", "echo back")).output, "back\n");
 	});
 	test("one machine of two can end: it is an event, and the other goes on", async () => {
-		const w = await boot({ machines: { a: { run: "sleep 1; poweroff -f" }, b: {} } });
+		const w = await boot({ machines: { a: { run: `sleep 1; ${OFF}` }, b: {} } });
 		const e = await w.waitFor((x) => x.type === "end");
-		assert.ok(e.machine === "a" && e.t > 1e9 && e.t < 1.1e9);
+		assert.ok(e.machine === "a" && e.t > 1e9 && e.t < 1.1e9 + BOOT);
 		await assert.rejects(w.exec("a", "true"), /a has ended \(halt/);
 		assert.equal((await w.exec("b", "echo here")).output, "here\n");
 		await assert.rejects(w.snapshot(), (x: Error) => x instanceof SnapshotRefused && /a has ended .*powerCut/.test(x.message));
-		await w.exec("b", "poweroff -f").catch(() => undefined);
+		await w.exec("b", OFF).catch(() => undefined);
 		assert.deepEqual(await w.run({ for: "1s" }), { why: "ended" });
 	});
 	test("run says why it stopped", async () => {
-		const w = await boot({ machines: { m: { run: "sleep 1; echo one; sleep 1; echo two; sleep 1; poweroff -f" } }, properties: [always("no two", {}, (e) => (e.type === "output" && e.text === "two" ? "it said two" : undefined))] });
+		const w = await boot({ machines: { m: { run: `sleep 1; echo one; sleep 1; echo two; sleep 1; ${OFF}` } }, properties: [always("no two", {}, (e) => (e.type === "output" && e.text === "two" ? "it said two" : undefined))] });
 		const a = await w.run({ for: "10s", stop: (e) => e.type === "output" });
 		assert.ok(a.why === "event" && a.event.type === "output" && a.event.text === "one" && w.t - a.event.t < 1e6);
 		assert.deepEqual(await w.run({ for: "1ms" }), { why: "time" });
@@ -87,7 +87,7 @@ describe("running", { concurrency: 4 }, () => {
 describe("machines", { concurrency: 4 }, () => {
 	test("files, modes, environment, disk, network names", async () => {
 		const w = await boot({ machines: { a: { files: { "/tmp/a/b": "in tmp", "/run/c": "", "/etc/conf": { data: "secret", mode: 0o600 }, "/bin/hi": "#!/bin/sh\necho hi $NAME" }, env: { NAME: "it's me" }, disk: true }, b: {} } });
-		assert.equal((await w.exec("a", "hi; cat /tmp/a/b /run/c; echo; stat -c %a /etc/conf /bin/hi; hostname; df -T /data | tail -1 | awk '{ print $2 }'")).output, "hi it's me\nin tmp\n600\n755\na\next4\n");
+		assert.equal((await w.exec("a", `hi; cat /tmp/a/b /run/c; echo; stat ${FREEBSD ? "-f %Lp" : "-c %a"} /etc/conf /bin/hi; hostname; df -T /data | tail -1 | awk '{ print $2 }'`)).output, `hi it's me\nin tmp\n600\n755\na\n${FREEBSD ? "ufs" : "ext4"}\n`);
 		assert.equal((await w.exec("a", "ping -c 1 b | grep -c '1 packets received'")).output, "1\n");
 	});
 	test("`run` starts again after a power cut, and the disk keeps what was flushed", async () => {
@@ -116,7 +116,7 @@ describe("machines", { concurrency: 4 }, () => {
 	});
 	test("what can't run is refused before the boot, in words that help", async () => {
 		const bad = async (files: Record<string, Uint8Array | string>, want: RegExp): Promise<void> => assert.rejects(boot({ machines: { m: { files } } }), want);
-		await bad({ "/bin/x": elf(62) }, /\/bin\/x is an x86-64 program, and the machine runs arm64 Linux\. Build it for arm64/);
+		await bad({ "/bin/x": elf(62) }, /\/bin\/x is an x86-64 program, and the machine runs arm64 (Linux|FreeBSD)\. Build it for arm64/);
 		await bad({ "/bin/x": elf(3) }, /32-bit x86/);
 		await bad({ "/bin/x": new Uint8Array([0xcf, 0xfa, 0xed, 0xfe, ...new Uint8Array(100)]) }, /macOS/);
 		await bad({ "bin/x": "" }, /starts with "\/"/);
@@ -129,21 +129,21 @@ describe("machines", { concurrency: 4 }, () => {
 		await assert.rejects(boot({ machines: { m: { files: { "/data/x": "" }, disk: true } } }), /\/data is the disk/);
 		await assert.rejects(boot({ machines: { "no_good": {} } }), /host name/);
 		await assert.rejects(boot({ machines: {} }), /at least one/);
-		await assert.rejects(boot({ machines: { m: { memory: 40, files: { "/x": new Uint8Array(3e7) } } } }), /too little/);
+		await assert.rejects(boot({ machines: { m: { memory: 40, files: { "/x": new Uint8Array(3e7) } } } }), /too little|from 64 to/);
 		await assert.rejects(boot({ machines: { m: { disk: true, faults: { disk: { error: 3 } } } } }), /probability/);
 		await assert.rejects(boot({ machines: { m: {}, n: {} }, network: { latency: "5 ms" as "5ms" } }), /not a time/);
 	});
 	test("files that are many or large fit, and if they don't, that is said", async () => {
 		const files = Object.fromEntries(Array.from({ length: 12_000 }, (_, i) => [`/x/${i % 100}/${i}`, "x"])), w = await boot({ machines: { m: { files } } });
-		assert.equal((await w.exec("m", "cat /x/*/* | wc -c")).output, "12000\n");
-		await assert.rejects(async () => { const v = await boot({ machines: { m: { files, memory: 100 } } }); await v.exec("m", "true"); }, /didn't fit in the machine's memory/);
+		assert.equal((await w.exec("m", "cat /x/*/* | wc -c")).output.trim(), "12000");
+		await assert.rejects(async () => { const v = await boot({ machines: { m: { files, memory: 100 } } }); await v.exec("m", "true"); }, /didn't fit in the machine's memory|MiB of memory is too little/);
 	});
 	test("faults of the disk reach the program", async () => {
 		const w = await boot({ seed: 3, machines: { m: { disk: true, faults: { disk: { flush: "50ms" } } } } }), t = w.t;
 		await w.exec("m", "echo x > /data/x; sync");
 		assert.ok(w.t - t > 50e6);
 		const b = await w.branch({ seed: 1, faults: { m: { disk: { error: 1 } } } });
-		assert.notEqual((await b.exec("m", "dd if=/dev/wda of=/dev/null bs=4096 count=1 skip=9000 2>&1")).code, 0);
+		assert.notEqual((await b.exec("m", `dd if=${DISK} of=/dev/null bs=4096 count=1 skip=9000 2>&1`)).code, 0);
 		assert.ok(b.events.some((e) => e.type === "disk" && e.error === 5));
 	});
 });
@@ -155,11 +155,11 @@ describe("events", { concurrency: 4 }, () => {
 		const calls = w.events.filter((e) => e.type === "call"), write = calls.find((e) => e.name === "write" && e.file === "/tmp/a")!;
 		assert.equal(text(write.given), "hello\n");
 		assert.strictEqual(write.ret, 6);
-		assert.equal(write.program, "/bin/busybox");
+		assert.equal(write.program, SH);
 		assert.ok(write.began <= write.t && write.cut === 0);
 		const read = calls.find((e) => e.name === "read" && e.file === "/tmp/a")!;
 		assert.equal(read.got.length > 0 && text(read.got)[0], "h");
-		assert.ok(calls.some((e) => e.name === "sendfile" && e.files.includes("/tmp/a") && e.files.includes("/tmp/c")), "a call that copies names both files");
+		assert.ok(calls.some((e) => /^(sendfile|copy_file_range)$/.test(e.name) && e.files.includes("/tmp/a") && e.files.includes("/tmp/c")), "a call that copies names both files");
 		assert.equal(calls.find((e) => e.name === "openat" && e.file === "/tmp/b")!.error, "ENOENT");
 		assert.ok(w.events.every((e) => !("program" in e) || !e.program?.startsWith("/.rekernel/")), "its own programs don't show");
 		const started = w.events.find((e) => e.type === "start" && e.argv?.[0] === "cat");
@@ -174,7 +174,7 @@ describe("events", { concurrency: 4 }, () => {
 		assert.ok(w.events.some((e) => e.type === "exit" && e.signal === 9));
 	});
 	test("`data` cuts, and says so; `programs` and `keep` leave out", async () => {
-		const w = await boot({ ...plain, watch: { data: 10, programs: ["/bin/busybox"] } });
+		const w = await boot({ ...plain, watch: { data: 10, programs: FREEBSD ? ["/bin/dd"] : [SH] } });
 		await w.exec("m", "dd if=/dev/zero of=/tmp/x bs=1000 count=1");
 		const e = w.events.find((x) => x.type === "call" && x.name === "write" && x.file === "/tmp/x")!;
 		assert.ok(e.type === "call" && e.given[0]!.length === 10 && e.cut === Number(e.ret) - 10);
@@ -215,11 +215,11 @@ describe("events", { concurrency: 4 }, () => {
 
 describe("properties, branches and small things", { concurrency: 4 }, () => {
 	test("each branch goes on with its own copy of a property's state", async () => {
-		const w = await boot({ ...plain, properties: [always("three lines at most", { n: 0 }, (e, s) => (e.type === "start" && e.argv?.[0] === "/bin/true" && ++s.n > 3 ? `${s.n}` : undefined)), sometimes("a false", {}, (e) => e.type === "start" && e.argv?.[0] === "/bin/false")] });
-		const some = (n: number): string => Array(n).fill("/bin/true").join(";");
+		const w = await boot({ ...plain, properties: [always("three lines at most", { n: 0 }, (e, s) => (e.type === "start" && e.argv?.[0] === TRUE && ++s.n > 3 ? `${s.n}` : undefined)), sometimes("a false", {}, (e) => e.type === "start" && e.argv?.[0] === TRUE.replace("true", "false"))] });
+		const some = (n: number): string => Array(n).fill(TRUE).join(";");
 		await w.exec("m", some(2));
 		const s = await w.snapshot(), a = await s.branch({ seed: 1 }), b = await s.branch({ seed: 2 });
-		await a.exec("m", some(2)); await b.exec("m", `${some(1)}; /bin/false`);
+		await a.exec("m", some(2)); await b.exec("m", `${some(1)}; ${TRUE.replace("true", "false")}`);
 		assert.deepEqual([w.violations.length, a.violations.length, b.violations.length], [0, 1, 0]);
 		assert.deepEqual([w.found, a.found, b.found], [[], [], ["a false"]]);
 	});
@@ -231,9 +231,9 @@ describe("properties, branches and small things", { concurrency: 4 }, () => {
 		for (const x of [w, b]) {
 			const r = await x.run({ for: "2s", stop: (e) => e.type === "output" && e.text === "done" });
 			assert.equal(r.why, "event");
-			const slept = x.events.find((e) => e.type === "call" && e.name.includes("nanosleep") && e.program === "/bin/busybox");
+			const slept = x.events.find((e) => e.type === "call" && e.name.includes("nanosleep") && e.program === SLEEP);
 			assert.ok(slept?.type === "call" && slept.began < 500e6 && slept.t > 999e6, "the sleep began before the branch and ended after it");
-			assert.ok(x.events.some((e) => e.type === "call" && e.program === "/bin/busybox" && e.file === "/tmp/x"), "programs and files keep their names");
+			assert.ok(x.events.some((e) => e.type === "call" && e.program === SH && e.file === "/tmp/x"), "programs and files keep their names");
 		}
 	});
 	test("random() follows from the seed", async () => {
@@ -244,7 +244,7 @@ describe("properties, branches and small things", { concurrency: 4 }, () => {
 	test("a snapshot of other machines is refused", async () => {
 		const { loadSnapshot } = await import("../src/node.ts"), w = await boot(plain);
 		await w.run({ for: "2ms" });
-		await assert.rejects(loadSnapshot((await w.snapshot()).encode(), { machines: { m: { memory: 128 } } }), Mismatch);
+		await assert.rejects(loadSnapshot((await w.snapshot()).encode(), { machines: { m: { memory: 200 } } }), Mismatch);
 	});
 	test("times and seeds", () => {
 		assert.deepEqual([ns("1.5ms"), ns(7), ns("2h"), ns("250us")], [1_500_000, 7, 7.2e12, 250_000]);

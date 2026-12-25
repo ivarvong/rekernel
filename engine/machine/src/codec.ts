@@ -4,6 +4,7 @@ import { type Image, SNAPSHOT, type Snapshot, snapshotDigest } from "./machine.t
 import { type WorldSnapshot, worldSnapshotDigest } from "./world.ts";
 import { type Paged, checkDisks, disksOf } from "./disk.ts";
 import { EventQueue, type HostEvent } from "./util.ts";
+import { ownDisks } from "./whole.ts";
 
 const MAGIC = 0x314d5644; // "DVM1"
 
@@ -56,7 +57,7 @@ function revive(x: any, image: Image): Snapshot {
 	const queue = new EventQueue();
 	queue.h = x.host.queue.h as HostEvent[]; // sorted, so a heap
 	queue.seq = x.host.queue.seq;
-	const own = disksOf(image.disks, image.hash);
+	const own = [...disksOf(image.disks, image.hash), ...(image.whole ? ownDisks(image.whole, image.hash) : [])];
 	checkDisks(x.host.disks, own);
 	const disks = x.host.disks.map((p: any, i: number) => {
 		const d = own[i]!;

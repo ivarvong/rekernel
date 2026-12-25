@@ -1,0 +1,719 @@
+diff -ruN a/src/boot.rs b/src/boot.rs
+--- a/src/boot.rs
++++ b/src/boot.rs
+@@ -44,7 +44,8 @@
+     put(1, b"/boot/kernel/kernel\0"); put(2, b"elf kernel\0"); put(3, &va(0).to_le_bytes()); put(4, &(size as u64).to_le_bytes());
+     const MD: u32 = 0x8000;
+     put(MD | 2, &kernel[..64]); if esym > ssym { put(MD | 3, &va(ssym).to_le_bytes()); put(MD | 4, &va(esym).to_le_bytes()); }
+-    put(MD | 7, &0u32.to_le_bytes()); put(MD | 6, &va(envp).to_le_bytes()); put(MD | 0x1002, &va(fdt).to_le_bytes()); put(MD | 8, &va(kernend).to_le_bytes());
++    let howto = if env.split(|&b| b == 0).any(|l| l == b"boot_mute=YES") { 0x10000u32 } else { 0 }; // RB_MUTE, which FreeBSD's loader makes of boot_mute
++    put(MD | 7, &howto.to_le_bytes()); put(MD | 6, &va(envp).to_le_bytes()); put(MD | 0x1002, &va(fdt).to_le_bytes()); put(MD | 8, &va(kernend).to_le_bytes());
+     if !md.is_empty() { put(1, b"root\0"); put(2, b"md_image\0"); put(3, &va(mdat).to_le_bytes()); put(4, &(md.len() as u64).to_le_bytes()); }
+     put(0, &[]);
+     c.ram[base + list..base + list + m.len()].copy_from_slice(&m);
+diff -ruN a/src/cpu.rs b/src/cpu.rs
+--- a/src/cpu.rs
++++ b/src/cpu.rs
+@@ -4,6 +4,10 @@
+ use crate::devices::Devices;
+ #[path = "fast.rs"]
+ mod fast;
++#[path = "state.rs"]
++pub mod state;
++#[path = "host.rs"]
++pub mod host;
+ use crate::watch::Watch;
+ 
+ pub const RAM: u64 = 0x4000_0000;
+@@ -57,6 +61,7 @@
+     pub reads: u64,
+     pub watch: Watch,
+     pub plain: bool, // use the plain loop, to compare
++    pub host: host::Host, // where a run pauses, host.rs
+     pub branches: u64, // hash of the path taken, for finding where two runs part
+ }
+ 
+@@ -87,11 +92,15 @@
+ }
+ 
+ impl Cpu {
+-    pub fn new(ram: usize, dev: Devices) -> Cpu {
++    pub fn new(ram: usize, dev: Devices) -> Cpu { Cpu::with(vec![0; ram], dev) }
++    /// With memory from somewhere else, all zeros.
++    pub fn with(ram: Vec<u8>, dev: Devices) -> Cpu {
+         Cpu { x: [0; 32], sp: [0; 2], pc: RAM, el: 1, spsel: 1, n: false, z: false, c: false, v: false, daif: 0xf, q: [0; 32], fpcr: 0, fpsr: 0,
+-            excl: None, sys: Sys::default(), tlb: vec![[Tlb { tag: u64::MAX, off: 0 }; TLB]; 6], gen: [0; 2], spaces: Spaces { low: [(NOBODY, 0, 0); 16], high: [(NOBODY, 0, 0); 16], turn: 0, last: 0, blocks: [0; 64], giant: false, high_asid: false }, ram: vec![0; ram], dev,
+-            icount: 0, skipped: 0, deadline: 0, pending: false, code: 0, code_off: 0, code_len: 0, decoded: Default::default(), wfi: false, il: false, ss: false, stepped: 0, careful: false, odd: vec![], stop: None, plant_clock: u64::MAX, reads: 0, watch: Watch::default(), plain: false, branches: 0 }
++            excl: None, sys: Sys::default(), tlb: vec![[Tlb { tag: u64::MAX, off: 0 }; TLB]; 6], gen: [0; 2], spaces: Spaces { low: [(NOBODY, 0, 0); 16], high: [(NOBODY, 0, 0); 16], turn: 0, last: 0, blocks: [0; 64], giant: false, high_asid: false }, ram, dev,
++            icount: 0, skipped: 0, deadline: 0, pending: false, code: 0, code_off: 0, code_len: 0, decoded: Default::default(), wfi: false, il: false, ss: false, stepped: 0, careful: false, odd: vec![], stop: None, plant_clock: u64::MAX, reads: 0, watch: Watch::default(), plain: false, host: Default::default(), branches: 0 }
+     }
++    /// For hooks that come later: code that was decoded doesn't know of them.
++    pub fn forget_code(&mut self) { self.code_forget(None); }
+     #[inline(always)] pub fn vtime(&self) -> u64 { self.icount + self.skipped }
+ 
+     // ---- memory
+@@ -261,6 +270,7 @@
+     // ---- exceptions
+     fn enter(&mut self, kind: u64, ret: u64) {
+         let mode = if self.el == 0 { 0 } else { 4 | self.spsel as u32 };
++        if self.el == 0 { self.host.user += self.icount - self.host.since; }
+         self.sys.spsr = (self.nzcv() | (self.ss as u32) << 21 | (self.il as u32) << 20 | self.daif << 6 | mode) as u64; self.il = false; self.ss = false; self.stepped = 0; if self.sys.mdscr & 1 == 1 { self.deadline = 0; }
+         self.sys.elr = ret;
+         let base = if self.el == 0 { 0x400 } else if self.spsel == 1 { 0x200 } else { 0 };
+@@ -273,6 +283,7 @@
+         if let Some(f) = t.far { self.sys.far = f; }
+         if self.sys.vbar == 0 { self.halt(format!("exception with no vectors: ec {:x} iss {:x} pc {:x} far {:x}", t.ec, t.iss, self.pc, self.sys.far)); return; }
+         if t.ec == 0x15 && self.watch.on && self.el == 0 { self.saw_call(); }
++        if t.ec == 0x15 && self.host.watch & host::CALL != 0 && self.el == 0 { let pc = self.pc.wrapping_add(4); self.show(host::CALL, pc); }
+         let ret = if t.ec == 0x15 { self.pc.wrapping_add(4) } else { self.pc };
+         self.enter(0, ret);
+     }
+@@ -286,6 +297,7 @@
+         self.pc = self.untagged(self.sys.elr);
+         if self.il || self.sys.mdscr & 1 == 1 { self.deadline = 0; } self.stepped = 0; self.excl = None; self.code_len = 0; self.unmasked();
+         if self.watch.on && self.el == 0 { self.saw_return(); }
++        if self.el == 0 { self.host.since = self.icount; if self.host.watch & host::BACK != 0 { let pc = self.pc; self.show(host::BACK, pc); } if self.host.sample_at != 0 { self.deadline = 0; } }
+     }
+ 
+     /// Where a jump to this address goes: a tag that the level ignores isn't kept.
+@@ -407,15 +419,16 @@
+ 
+     // ---- the loop
+     /// Runs until virtual time `until`, or until the machine stops.
+-    pub fn run(&mut self, until: u64) { self.go(until); self.deadline = 0; }
++    pub fn run(&mut self, until: u64) { self.host.pause = 0; self.dev.told = false; self.go(until); self.deadline = 0; }
+     fn go(&mut self, until: u64) {
+         while self.stop.is_none() {
+             let t = self.vtime();
+-            if t >= until { return; }
++            if t >= until || self.paused() { return; }
++            let look = self.sample_limit(); if self.icount >= look { self.host.pause |= host::SAMPLE; return; }
+             if self.icount >= self.deadline {
+                 let by = self.dev.jump(t);
+                 if by != 0 { self.skipped += by; continue; }
+-                let next = self.dev.poll(t, &mut self.ram);
++                let next = self.dev.poll(t, &mut self.ram); self.host.next = next;
+                 if self.dev.exit { self.stop = Some("power off".into()); return; }
+                 self.pending = self.dev.irq();
+                 if self.pending {
+@@ -424,7 +437,7 @@
+                 }
+                 let next = next.min(until);
+                 if self.wfi { self.skipped += next.saturating_sub(t); self.deadline = 0; continue; }
+-                self.deadline = next.saturating_sub(self.skipped);
++                self.deadline = next.saturating_sub(self.skipped).min(self.sample_limit());
+             }
+             if self.special() { self.single(); } else if self.plain { self.slice_plain() } else { self.slice() }
+         }
+diff -ruN a/src/devices.rs b/src/devices.rs
+--- a/src/devices.rs
++++ b/src/devices.rs
+@@ -2,7 +2,10 @@
+ //! Everything outside the processor: interrupt controller (GICv2), timers, console (PL011)
+ //! and a virtio disk. All of it is a function of virtual time and the seed.
+ use crate::cpu::RAM;
++use crate::virtio::Virtio;
+ use std::collections::BTreeMap;
++#[path = "state_devices.rs"]
++mod state;
+ 
+ /// Independent streams of random numbers, so that more use of one leaves the others alone.
+ #[derive(Clone)]
+@@ -24,7 +27,8 @@
+     dctl: u32, cctl: u32, pmr: u32, bpr: u32, enabled: [bool; LINES], pend: [bool; LINES], active: [bool; LINES], prio: [u8; LINES], target: [u8; LINES], cfg: [u32; 16], line: [bool; LINES],
+     timer: [Timer; 2],
+     // console
+-    pub console: Vec<u8>, pub input: Vec<u8>, imsc: u32, ris: u32, ureg: [u32; 32],
++    pub console: Vec<u8>, pub input: Vec<u8>, burst: usize, pub burst_max: usize, pub gap: u64, next_in: u64, // what waits, what the guest sees of it, how much of it at once, how long until more, and when
++    pub lines: bool, pub told: bool, /* pause once a line or an answer is complete, and it is */ pub epoch: u32, /* the date at time 0, in seconds since 1970 */ imsc: u32, ris: u32, ureg: [u32; 32],
+     // disk
+     pub disk: Vec<u8>, dsel: u32, qsel: u32, qnum: u32, qready: bool, desc: u64, avail: u64, used: u64, seen: u16, isr: u32, status: u32, busy: BTreeMap<(u64, u64), Request>, order: u64, running: Vec<usize>,
+     pub disk_ns: u64, pub requests: u64, pub fail_sector: u64, pub fail_left: u32, pub log: Vec<(u64, u32, u64, u32, u8)>,
+@@ -32,16 +36,17 @@
+     entropy: Luck, disk_luck: Luck, jump_luck: Luck, pub next_jump: u64, pub jump_every: u64, pub jump_max: u64, pub jumps: u64,
+     pub plant_rndr: u64, pub plant_disk: u64, pub rndrs: u64,
+     pub exit: bool,
++    pub vio: Virtio,
+ }
+ struct Request { at: u64, head: u16, kind: u32, sector: u64, parts: Vec<(u64, u32, bool)>, status_at: u64 }
+ 
+ impl Devices {
+     pub fn new(seed: u64, disk: Vec<u8>) -> Devices {
+         Devices { dctl: 0, cctl: 0, pmr: 0, bpr: 0, enabled: [false; LINES], pend: [false; LINES], active: [false; LINES], prio: [0; LINES], target: [1; LINES], cfg: [0; 16], line: [false; LINES],
+-            timer: Default::default(), console: vec![], input: vec![], imsc: 0, ris: 0, ureg: [0; 32],
++            timer: Default::default(), console: vec![], input: vec![], burst: 0, burst_max: usize::MAX, gap: 0, next_in: 0, lines: false, told: false, epoch: 0, imsc: 0, ris: 0, ureg: [0; 32],
+             disk, dsel: 0, qsel: 0, qnum: 0, qready: false, desc: 0, avail: 0, used: 0, seen: 0, isr: 0, status: 0, busy: BTreeMap::new(), order: 0, running: vec![], disk_ns: 80_000, requests: 0, fail_sector: 0, fail_left: 0, log: vec![],
+             entropy: Luck::new(seed, 1), disk_luck: Luck::new(seed, 2), jump_luck: Luck::new(seed, 3), next_jump: u64::MAX, jump_every: 0, jump_max: 0, jumps: 0,
+-            plant_rndr: u64::MAX, plant_disk: u64::MAX, rndrs: 0, exit: false }
++            plant_rndr: u64::MAX, plant_disk: u64::MAX, rndrs: 0, exit: false, vio: Virtio::default() }
+     }
+     pub fn reseed(&mut self, seed: u64) { self.entropy = Luck::new(seed, 1); self.disk_luck = Luck::new(seed, 2); self.jump_luck = Luck::new(seed, 3); }
+     pub fn interruptions(&mut self, every: u64, max: u64, now: u64) { self.jump_every = every; self.jump_max = max; self.next_jump = if every == 0 { u64::MAX } else { now + 1 + self.jump_luck.below(2 * every) }; }
+@@ -63,7 +68,9 @@
+         for k in 0..2 { let m = &self.timer[k]; let on = m.ctl & 1 == 1; self.line[PPI[k] as usize] = on && m.ctl & 2 == 0 && t >= m.cval; if on && m.ctl & 2 == 0 && t < m.cval { next = next.min(m.cval); } }
+         while let Some(e) = self.busy.first_entry() { if e.key().0 > t { next = next.min(e.key().0); break; } let r = e.remove(); if self.complete(r, ram).is_none() { self.broken(); break; } }
+         self.line[DISK_IRQ as usize] = self.isr != 0;
+-        if !self.input.is_empty() { self.ris |= 1 << 4 | 1 << 6; } else { self.ris &= !(1 << 4 | 1 << 6); }
++        for k in 0..crate::virtio::SLOTS { self.line[DISK_IRQ as usize + 1 + k] = self.vio.line(k); }
++        if self.burst == 0 && !self.input.is_empty() { if t >= self.next_in { self.burst = self.input.len().min(self.burst_max); } else { next = next.min(self.next_in); } }
++        if self.burst > 0 { self.ris |= 1 << 4 | 1 << 6; } else { self.ris &= !(1 << 4 | 1 << 6); }
+         self.line[UART_IRQ as usize] = self.ris & self.imsc != 0;
+         next
+     }
+@@ -83,7 +90,6 @@
+     }
+ 
+     pub fn read(&mut self, pa: u64, size: u32, t: u64) -> Option<u64> {
+-        let _ = t;
+         let o = pa & 0xffff;
+         Some(match pa >> 16 {
+             0x800 => match o {
+@@ -95,9 +101,11 @@
+                 0xc => match self.best() { Some(i) => { self.active[i] = true; self.running.push(i); self.pend[i] = false; i as u64 } None => 1023 },
+                 0x14 => self.running.last().map_or(0xff, |&i| self.prio[i] as u64), 0x18 => self.best().unwrap_or(1023) as u64, _ => 0 },
+             0x900 => match o {
+-                0 => if self.input.is_empty() { 0 } else { self.input.remove(0) as u64 },
+-                0x18 => 0x80 | if self.input.is_empty() { 0x10 } else { 0 }, 0x38 => self.imsc as u64, 0x3c => self.ris as u64, 0x40 => (self.ris & self.imsc) as u64,
++                0 => if self.burst == 0 { 0 } else { self.burst -= 1; if self.burst == 0 { self.next_in = t + self.gap; } self.input.remove(0) as u64 },
++                0x18 => 0x80 | if self.burst == 0 { 0x10 } else { 0 }, 0x38 => self.imsc as u64, 0x3c => self.ris as u64, 0x40 => (self.ris & self.imsc) as u64,
+                 0xfe0 => 0x11, 0xfe4 => 0x10, 0xfe8 => 0x14, 0xff0 => 0x0d, 0xff4 => 0xf0, 0xff8 => 0x05, 0xffc => 0xb1, _ if o < 0x80 => self.ureg[o as usize >> 2] as u64, _ => 0 },
++            0x901 => match o { 0 => self.epoch.wrapping_add((t / 1_000_000_000) as u32) as u64, 8 => self.epoch as u64, 0xc => 1, 0xfe0 => 0x31, 0xfe4 => 0x10, 0xfe8 => 4, 0xff0 => 0x0d, 0xff4 => 0xf0, 0xff8 => 0x05, 0xffc => 0xb1, _ => 0 }, // PL031: the date, in seconds
++            0xa00 if o >= 0x1000 && o < 0x2000 => self.vio.read(o - 0x1000, size),
+             0xa00 => match o {
+                 0 => 0x7472_6976, 4 => 2, 8 => if self.disk.is_empty() { 0 } else { 2 }, 0xc => 0x4b52,
+                 0x10 => if self.dsel == 1 { 1 } else { 1 << 9 | 1 << 2 }, // VERSION_1; FLUSH, SEG_MAX
+@@ -116,7 +124,9 @@
+                 0xf10..=0xf2f => for i in 0..1usize << size { let k = (o as usize & 15) + i; if k < 16 && v >> (8 * i) & 1 == 1 { self.pend[k] = o >= 0xf20; } }, 0xf00 => if w >> 24 & 3 == 2 || (w >> 24 & 3 == 0 && w >> 16 & 1 == 1) { self.pend[(w & 15) as usize] = true; } _ => {} },
+             0x801 => match o { 0 => self.cctl = w, 4 => self.pmr = w & 0xff, 8 => self.bpr = w, 0x10 => { let i = (w & 1023) as usize; if let Some(k) = self.running.iter().rposition(|&r| r == i) { self.running.remove(k); } if i < LINES && self.cctl >> 9 & 1 == 0 { self.active[i] = false; } }
+                 0x1000 => { let i = (w & 1023) as usize; if i < LINES { self.active[i] = false; } } _ => {} },
+-            0x900 => match o { 0 => { self.console.push(v as u8); self.ris |= 1 << 5; } 0x38 => self.imsc = w, 0x44 => self.ris &= !w, _ if o < 0x80 => self.ureg[o as usize >> 2] = w, _ => {} },
++            0x900 => match o { 0 => { self.console.push(v as u8); if self.lines && matches!(v as u8, 10 | 0x1f) { self.told = true; } self.ris |= 1 << 5; } 0x38 => self.imsc = w, 0x44 => self.ris &= !w, _ if o < 0x80 => self.ureg[o as usize >> 2] = w, _ => {} },
++            0x901 => if o == 8 { self.epoch = w.wrapping_sub((t / 1_000_000_000) as u32); },
++            0xa00 if o >= 0x1000 && o < 0x2000 => self.vio.write(o - 0x1000, w, t, ram),
+             0xa00 => match o {
+                 0x14 => self.dsel = w, 0x30 => self.qsel = w, _ if self.qsel != 0 && matches!(o, 0x38 | 0x44 | 0x80..=0xa7) => {} 0x38 => self.qnum = w, 0x44 => { self.qready = w == 1; self.seen = 0; } 0x50 => if self.notify(t, ram).is_none() { self.broken(); }, 0x64 => self.isr &= !w,
+                 0x70 => { self.status = w; if w == 0 { self.qready = false; self.isr = 0; self.busy.clear(); } }
+diff -ruN a/src/fast.rs b/src/fast.rs
+--- a/src/fast.rs
++++ b/src/fast.rs
+@@ -9,7 +9,7 @@
+ #[derive(Clone, Copy)]
+ #[repr(C)]
+ struct Op { k: K, a: u8, b: u8, c: u8, d: u32, imm: u64 }
+-const NONE: Op = Op { k: K::New, a: 0, b: 0, c: 0, d: 0, imm: 0 };
++const NONE: Op = Op { k: K::New, a: 0, b: 0, c: 0, d: 0, imm: 0 }; const SLOW: Op = Op { k: K::Slow, ..NONE };
+ 
+ #[derive(Default)]
+ pub struct Decoded { ops: Vec<[Op; PAGE]>, of: Vec<u32>, page: Vec<u32>, turn: usize, base: usize } // slot + 1 of a page of ram, page of a slot, the slot in use
+@@ -183,7 +183,7 @@
+                 code = self.code; len = 4096; ops = self.decoded.ops[self.decoded.base].as_mut_ptr();
+             }
+             let at = unsafe { ops.add((pc as usize & 4095) >> 2) }; let mut p = unsafe { *at };
+-            if p.k == New { let i = unsafe { (ram.add(pc.wrapping_add(self.code_off) as usize) as *const u32).read_unaligned() }; p = decode(i); unsafe { *at = p; } }
++            if p.k == New { let i = unsafe { (ram.add(pc.wrapping_add(self.code_off) as usize) as *const u32).read_unaligned() }; p = if self.host.hooks.contains(&pc) { SLOW } else { decode(i) }; unsafe { *at = p; } }
+             n += 1;
+             // Where an address is in ram, if the TLB knows and the access stays in one page.
+             macro_rules! find { ($va:expr, $acc:expr, $n:expr) => {{ let va: u64 = $va; let e = unsafe { *self.tlb.get_unchecked(el * 3 + $acc).get_unchecked((va >> 12) as usize % TLB) }; if e.tag == self.tag(va) && (va & 4095) as usize + $n <= 4096 { Some(va.wrapping_add(e.off) as usize) } else { None } }} }
+@@ -191,8 +191,9 @@
+             macro_rules! ld { ($t:ty, $va:expr) => { match find!($va, 0, std::mem::size_of::<$t>()) { Some(o) => unsafe { (ram.add(o) as *const $t).read_unaligned() }, None => break_slow!() } } }
+             macro_rules! st { ($t:ty, $va:expr, $v:expr) => { match find!($va, 1, std::mem::size_of::<$t>()) { Some(o) => unsafe { (ram.add(o) as *mut $t).write_unaligned($v) }, None => break_slow!() } } }
+             macro_rules! break_slow { () => {{ // everything else: the processor as cpu.rs has it
+-                sync!(); let i = unsafe { (ram.add(pc.wrapping_add(self.code_off) as usize) as *const u32).read_unaligned() };
+-                match self.exec(i) { Ok(true) => {} Ok(false) => self.pc = self.pc.wrapping_add(4), Err(t) => self.trap(t) } again!(); continue;
++                sync!(); let hook = el == 1 && self.host.hooks.contains(&pc); if hook { self.hooked(); }
++                let i = unsafe { (ram.add(pc.wrapping_add(self.code_off) as usize) as *const u32).read_unaligned() };
++                match self.exec(i) { Ok(true) => {} Ok(false) => self.pc = self.pc.wrapping_add(4), Err(t) => self.trap(t) } if hook { self.deadline = 0; } again!(); continue;
+             }} }
+             // A comparison is mostly followed by its branch: taken along here, it saves a turn of the loop.
+             macro_rules! branch { () => {{ if n < end && pc & 4095 != 4092 { let q = unsafe { *at.add(1) }; if q.k == Bcond { n += 1; pc = pc.wrapping_add(4); if self.cond(q.a as u32) { go!(pc.wrapping_add(q.imm)) } } } }} }
+diff -ruN a/src/host.rs b/src/host.rs
+--- a/src/host.rs
++++ b/src/host.rs
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: MIT
++//! Where a run pauses so that the host can look at the guest or answer it. A pause is a return of `Cpu::run` between two
++//! instructions. It leaves no trace in the guest: whoever goes on gets the run that there would have been without it.
++use super::*;
++
++pub const CALL: u32 = 1; pub const BACK: u32 = 2; pub const HOOK: u32 = 4; pub const SAMPLE: u32 = 8;
++pub struct Host {
++    /// Pause at every system call (1), and at every return to a program (2).
++    pub watch: u32,
++    /// Why it paused.
++    pub pause: u32,
++    /// Kernel functions to pause at, and the one that it paused at: its address and x0 to x7 as it was entered.
++    pub hooks: Vec<u64>, pub hook: [u64; 9],
++    /// x0 to x30, the program's stack pointer, where it goes on, and its flags, at a pause for a system call or a return.
++    pub frame: [u64; 34],
++    /// Pause once programs have executed so many instructions in all; every one counts, whichever program it is of. 0: never.
++    pub sample_at: u64,
++    /// What programs have executed up to `since`, and the count of all instructions when one last got the processor.
++    pub user: u64, pub since: u64,
++    /// When a machine that only waits will do something by itself, by the last look at the devices.
++    pub next: u64,
++}
++impl Default for Host { fn default() -> Host { Host { watch: 0, pause: 0, hooks: vec![], hook: [0; 9], frame: [0; 34], sample_at: 0, user: 0, since: 0, next: 0 } } }
++impl Cpu {
++    #[inline(always)] pub(super) fn paused(&self) -> bool { self.host.pause != 0 || self.dev.told || self.dev.vio.waits() }
++    #[cold] pub(super) fn show(&mut self, why: u32, pc: u64) {
++        self.host.frame[..31].copy_from_slice(&self.x[..31]); self.host.frame[31] = self.sp[0]; self.host.frame[32] = pc; self.host.frame[33] = self.nzcv() as u64;
++        self.host.pause |= why; self.deadline = 0;
++    }
++    /// How many instructions programs have executed.
++    pub fn user_count(&self) -> u64 { self.host.user + if self.el == 0 { self.icount - self.host.since } else { 0 } }
++    /// The count of instructions at which a program that runs now has to be looked at.
++    #[inline(always)] pub(super) fn sample_limit(&self) -> u64 { if self.host.sample_at == 0 || self.el != 0 { u64::MAX } else { self.icount + self.host.sample_at.saturating_sub(self.user_count()) } }
++    #[cold] pub(super) fn hooked(&mut self) { self.host.hook[0] = self.pc; self.host.hook[1..].copy_from_slice(&self.x[..8]); self.host.pause |= HOOK; }
++}
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -6,13 +6,15 @@
+ pub mod devices;
+ pub mod fp;
+ mod simd;
++pub mod virtio;
+ pub mod watch;
+ use cpu::Cpu;
+ use devices::Devices;
+ 
+ /// `env` is FreeBSD's kernel environment and `md` an image for its /dev/md0, both used only with an ELF kernel.
+-pub fn machine(ram: usize, kernel: &[u8], dtb: &[u8], disk: Vec<u8>, env: &[u8], md: &[u8], seed: u64) -> Cpu {
+-    let mut c = Cpu::new(ram, Devices::new(seed, disk)); boot::load(&mut c, kernel, dtb, env, md); c
++pub fn machine(ram: usize, kernel: &[u8], dtb: &[u8], disk: Vec<u8>, env: &[u8], md: &[u8], seed: u64) -> Cpu { machine_in(vec![0; ram], kernel, dtb, disk, env, md, seed) }
++pub fn machine_in(ram: Vec<u8>, kernel: &[u8], dtb: &[u8], disk: Vec<u8>, env: &[u8], md: &[u8], seed: u64) -> Cpu {
++    let mut c = Cpu::with(ram, Devices::new(seed, disk)); boot::load(&mut c, kernel, dtb, env, md); c
+ }
+ 
+ #[cfg(target_arch = "wasm32")]
+@@ -21,7 +23,7 @@
+     static mut M: Option<Cpu> = None; static mut IN: [Vec<u8>; 5] = [vec![], vec![], vec![], vec![], vec![]]; static mut WHY: String = String::new();
+     #[allow(static_mut_refs)] fn m() -> &'static mut Cpu { unsafe { M.as_mut().unwrap() } }
+     #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn input_buffer(which: usize, len: usize) -> *mut u8 { unsafe { IN[which] = vec![0; len]; IN[which].as_mut_ptr() } }
+-    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn boot(ram: usize, seed: u64) { unsafe { let d = std::mem::take(&mut IN[2]); M = Some(machine(ram, &IN[0], &IN[1], d, &IN[3], &IN[4], seed)); IN[0] = vec![]; IN[1] = vec![]; IN[4] = vec![]; } }
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn boot(ram: usize, seed: u64) { unsafe { let d = std::mem::take(&mut IN[2]); M = Some(machine_in(memory(ram), &IN[0], &IN[1], d, &IN[3], &IN[4], seed)); IN[0] = vec![]; IN[1] = vec![]; IN[4] = vec![]; } }
+     #[no_mangle] pub extern "C" fn run(until: u64) -> u32 { m().run(until); m().stop.is_some() as u32 }
+     #[no_mangle] pub extern "C" fn vtime() -> u64 { m().vtime() }
+     #[no_mangle] pub extern "C" fn icount() -> u64 { m().icount }
+@@ -66,6 +68,49 @@
+     #[no_mangle] pub extern "C" fn reg(i: usize) -> u64 { let c = m(); match i { 0..=30 => c.x[i], 31 => c.sp[if c.el == 0 { 0 } else { c.spsel }], 32 => c.pc, 33 => c.el as u64, 34 => c.sp[0], 35 => c.sp[1], 36 => c.sys.ttbr0, 37 => c.sys.tpidr_el1, 38 => c.sys.elr, _ => c.sys.vbar } }
+     /// Where a virtual address is in the guest's memory, or -1. Changes nothing.
+     #[no_mangle] pub extern "C" fn whereis(va: u64) -> i32 { let c = m(); c.walk(va, cpu::Acc::R, 1).ok().and_then(|pa| pa.checked_sub(cpu::RAM)).filter(|&o| (o as usize) < c.ram.len()).map_or(-1, |o| o as i32) }
++    // ---- for a host that serves the devices and looks inside: virtio.rs, host.rs, state.rs
++    /// Memory for something that the host hands over next.
++    static mut GIVE: Vec<u8> = vec![]; static mut TAKE: Vec<u8> = vec![];
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn give(len: usize) -> *mut u8 { unsafe { GIVE.clear(); GIVE.resize(len, 0); GIVE.as_mut_ptr() } }
++    #[allow(static_mut_refs)] fn given() -> Vec<u8> { unsafe { std::mem::take(&mut GIVE) } }
++    /// A device in slot k, with its configuration space given before. Kinds: 1 a network card, 2 a disk.
++    #[no_mangle] pub extern "C" fn vio_add(slot: usize, id: u32, features: u64) { m().dev.vio.add(slot, id, features, given()); }
++    #[no_mangle] pub extern "C" fn vio_asked_ptr() -> *const u64 { m().dev.vio.asked.as_ptr() }
++    #[no_mangle] pub extern "C" fn vio_asked_len() -> usize { m().dev.vio.asked.len() }
++    #[no_mangle] pub extern "C" fn vio_left_ptr() -> *const u64 { m().dev.vio.left.as_ptr() }
++    #[no_mangle] pub extern "C" fn vio_left_len() -> usize { m().dev.vio.left.len() }
++    #[no_mangle] pub extern "C" fn vio_sent_ptr() -> *const u8 { m().dev.vio.sent.as_ptr() }
++    /// The host has read what was asked and what was sent.
++    #[no_mangle] pub extern "C" fn vio_clear() { let v = &mut m().dev.vio; v.asked.clear(); v.left.clear(); v.sent.clear(); }
++    #[no_mangle] pub extern "C" fn vio_answer(slot: usize, epoch: u32, head: u32, status_at: usize, written: u32, status: u32) { let c = m(); c.dev.vio.answer(slot, epoch, head as u16, status_at, written, status as u8, &mut c.ram); c.deadline = 0; }
++    /// The frame that was given arrives. 0 if nobody listens.
++    #[no_mangle] pub extern "C" fn vio_receive(slot: usize) -> u32 { let c = m(); let f = given(); c.deadline = 0; c.dev.vio.receive(slot, f, &mut c.ram) as u32 }
++    /// Why the last run() returned before its time: 1 a system call, 2 back in a program, 4 a hook, 8 a sample, 16 a line on the console, 32 a device asks.
++    #[no_mangle] pub extern "C" fn pause() -> u32 { let c = m(); c.host.pause | (c.dev.told as u32) << 4 | (c.dev.vio.waits() as u32) << 5 }
++    #[no_mangle] pub extern "C" fn look(what: u32) { m().host.watch = what & 3; m().dev.lines = what & 16 != 0; }
++    #[no_mangle] pub extern "C" fn hook_add(va: u64) { m().host.hooks.push(va); m().forget_code(); }
++    #[no_mangle] pub extern "C" fn hook_ptr() -> *const u64 { m().host.hook.as_ptr() }
++    #[no_mangle] pub extern "C" fn frame_ptr() -> *const u64 { m().host.frame.as_ptr() }
++    #[no_mangle] pub extern "C" fn sample_at(user: u64) { m().host.sample_at = user; m().deadline = 0; }
++    #[no_mangle] pub extern "C" fn user_count() -> u64 { m().user_count() }
++    /// When something can happen next: now, or later if the machine only waits.
++    #[no_mangle] pub extern "C" fn next() -> u64 { let c = m(); if c.wfi && c.stop.is_none() { c.host.next.max(c.vtime()) } else { c.vtime() } }
++    /// The clock goes on by so much, and nobody has done anything meanwhile.
++    #[no_mangle] pub extern "C" fn skip(ns: u64) { m().skipped += ns; m().deadline = 0; }
++    /// What was given is typed on the console.
++    #[no_mangle] pub extern "C" fn type_given() { m().dev.input.extend(given()); m().deadline = 0; }
++    #[no_mangle] pub extern "C" fn console_clear() { m().dev.console.clear(); }
++    /// The date at time 0, in seconds since 1970, for a kernel that asks the clock chip (PL031 at 0x9010000).
++    #[no_mangle] pub extern "C" fn epoch(seconds: u32) { m().dev.epoch = seconds; }
++    #[no_mangle] pub extern "C" fn uart(burst: usize, gap: u64) { m().dev.burst_max = burst; m().dev.gap = gap; }
++    /// All but the guest's memory, at take_ptr(). Gives how much of it says what the machine is; the rest is translations that the processor remembers.
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn save() -> usize { unsafe { let (b, n) = m().save(); TAKE = b; n } }
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn take_ptr() -> *const u8 { unsafe { TAKE.as_ptr() } }
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn take_len() -> usize { unsafe { TAKE.len() } }
++    /// Goes on from what save() gave. The memory is the host's to fill.
++    #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn load(ram: usize) { unsafe { let b = given(); if M.as_ref().is_none_or(|c| c.ram.len() != ram) { if let Some(old) = M.take() { std::mem::forget(old.ram); } M = Some(Cpu::with(memory(ram), Devices::new(0, vec![]))); } let c = m(); c.host = Default::default(); c.load_state(&b); c.dev.lines = false; } }
++    /// Fresh pages, which are zero without anybody writing to them.
++    fn memory(n: usize) -> Vec<u8> { let p = core::arch::wasm32::memory_grow(0, n.div_ceil(65536)); assert!(p != usize::MAX, "no memory for the guest"); unsafe { Vec::from_raw_parts((p * 65536) as *mut u8, n, n) } }
+     #[no_mangle] pub extern "C" fn plant(kind: u32, n: u64) { match kind { 0 => m().dev.plant_rndr = n, 1 => m().dev.plant_disk = n, _ => m().plant_clock = n } }
+     #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn why_ptr() -> *const u8 { unsafe { WHY = m().stop.clone().unwrap_or_default(); WHY.as_ptr() } }
+     /// Registers and operations that the guest used and this processor doesn't have, one a line: each was an undefined instruction for it. Then why_len().
+diff -ruN a/src/state.rs b/src/state.rs
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: MIT
++//! The whole computer as bytes, and back: all but the guest's memory, which the host takes as it is. What only makes the
++//! processor faster (decoded code) and what only looks at the guest (watching, plants) isn't in it. Each structure is taken
++//! apart by all its names, so one that gets a new field doesn't compile until somebody has decided about it here.
++use super::*;
++
++/// Goes over the state in one order, to write it or to read it.
++pub trait Visit {
++    fn raw(&mut self, b: &mut [u8]);
++    fn vec(&mut self, v: &mut Vec<u8>);
++    /// What comes from here on isn't what a hash of the machine looks at.
++    fn mark(&mut self) {}
++}
++#[derive(Default)] pub struct Save(pub Vec<u8>, pub usize);
++pub struct Load<'a>(pub &'a [u8]);
++impl Visit for Save { fn raw(&mut self, b: &mut [u8]) { self.0.extend_from_slice(b); } fn vec(&mut self, v: &mut Vec<u8>) { self.0.extend((v.len() as u64).to_le_bytes()); self.0.extend_from_slice(v); } fn mark(&mut self) { self.1 = self.0.len(); } }
++impl Visit for Load<'_> {
++    fn raw(&mut self, b: &mut [u8]) { let (x, y) = self.0.split_at(b.len()); b.copy_from_slice(x); self.0 = y; }
++    fn vec(&mut self, v: &mut Vec<u8>) { let mut n = 0u64; n.visit(self); let (x, y) = self.0.split_at(n as usize); *v = x.to_vec(); self.0 = y; }
++}
++pub trait State { fn visit(&mut self, s: &mut dyn Visit); }
++macro_rules! number { ($($t:ty),*) => { $(impl State for $t { fn visit(&mut self, s: &mut dyn Visit) { let mut b = self.to_le_bytes(); s.raw(&mut b); *self = <$t>::from_le_bytes(b); } })* } }
++number!(u8, u16, u32, u64, u128);
++impl State for usize { fn visit(&mut self, s: &mut dyn Visit) { let mut v = *self as u64; v.visit(s); *self = v as usize; } }
++impl State for bool { fn visit(&mut self, s: &mut dyn Visit) { let mut v = *self as u8; v.visit(s); *self = v != 0; } }
++impl<T: State, const N: usize> State for [T; N] { fn visit(&mut self, s: &mut dyn Visit) { for x in self { x.visit(s); } } }
++impl<A: State, B: State> State for (A, B) { fn visit(&mut self, s: &mut dyn Visit) { self.0.visit(s); self.1.visit(s); } }
++impl<A: State, B: State, C: State> State for (A, B, C) { fn visit(&mut self, s: &mut dyn Visit) { self.0.visit(s); self.1.visit(s); self.2.visit(s); } }
++impl<A: State, B: State, C: State, D: State, E: State> State for (A, B, C, D, E) { fn visit(&mut self, s: &mut dyn Visit) { self.0.visit(s); self.1.visit(s); self.2.visit(s); self.3.visit(s); self.4.visit(s); } }
++impl<T: State + Default> State for Option<T> { fn visit(&mut self, s: &mut dyn Visit) { let mut on = self.is_some(); on.visit(s); if on { let mut v = self.take().unwrap_or_default(); v.visit(s); *self = Some(v); } else { *self = None; } } }
++/// A list of anything but bytes.
++pub fn list<T: State + Default>(v: &mut Vec<T>, s: &mut dyn Visit) { let mut n = v.len(); n.visit(s); v.resize_with(n, T::default); for x in v { x.visit(s); } }
++#[macro_export] macro_rules! all { ($s:expr; $($f:expr),* $(,)?) => { $( $crate::cpu::state::State::visit($f, $s); )* } }
++
++impl State for Sys { fn visit(&mut self, s: &mut dyn Visit) {
++    let Sys { sctlr, ttbr0, ttbr1, tcr, mair, vbar, elr, spsr, esr, far, tpidr_el0, tpidrro, tpidr_el1, contextidr, cpacr, par, cntkctl, mdscr, debug } = self;
++    all!(s; sctlr, ttbr0, ttbr1, tcr, mair, vbar, elr, spsr, esr, far, tpidr_el0, tpidrro, tpidr_el1, contextidr, cpacr, par, cntkctl, mdscr, debug);
++} }
++impl State for Tlb { fn visit(&mut self, s: &mut dyn Visit) { let Tlb { tag, off } = self; all!(s; tag, off); } }
++impl State for Spaces { fn visit(&mut self, s: &mut dyn Visit) { let Spaces { low, high, turn, last, blocks, giant, high_asid } = self; all!(s; low, high, turn, last, blocks, giant, high_asid); } }
++
++impl Cpu {
++    fn visit(&mut self, s: &mut dyn Visit) {
++        let Cpu { x, sp, pc, el, spsel, n, z, c, v, daif, q, fpcr, fpsr, excl, sys, tlb, gen, spaces, ram: _, dev, icount, skipped, deadline: _, pending, code: _, code_off: _, code_len: _, decoded: _, wfi, il, ss, stepped, careful, odd: _, stop, plant_clock: _, reads, watch: _, plain: _, branches, host } = self;
++        let mut why = stop.take().map(String::into_bytes); let mut on = why.is_some(); let mut text = why.take().unwrap_or_default();
++        x[31] = 0;
++        all!(s; x, sp, pc, el, spsel, n, z, c, v, daif, q, fpcr, fpsr, excl, sys, icount, skipped, pending, wfi, il, ss, stepped, careful, reads, branches, &mut on); s.vec(&mut text);
++        *stop = on.then(|| String::from_utf8_lossy(&text).into_owned());
++        dev.visit(s);
++        // The translations that the processor remembers belong to the machine, since a guest can notice an old one. But which are there also
++        // depends on what has been decoded. And how much programs have executed is only for whoever takes samples.
++        s.mark();
++        all!(s; gen, spaces, &mut host.user, &mut host.since); for t in tlb.iter_mut() { t.visit(s); }
++    }
++    /// All of it, and how much of that a hash of the machine looks at.
++    pub fn save(&mut self) -> (Vec<u8>, usize) { let mut s = Save::default(); self.visit(&mut s); (s.0, s.1) }
++    pub fn load_state(&mut self, b: &[u8]) { let mut l = Load(b); self.visit(&mut l); assert!(l.0.is_empty()); self.code_len = 0; self.deadline = 0; self.code_forget(None); }
++}
+diff -ruN a/src/state_devices.rs b/src/state_devices.rs
+--- a/src/state_devices.rs
++++ b/src/state_devices.rs
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: MIT
++//! The devices' part of state.rs.
++use super::*;
++use crate::all;
++use crate::cpu::state::{list, State, Visit};
++use crate::virtio::{Queue, Slot, Virtio};
++
++impl State for Luck { fn visit(&mut self, s: &mut dyn Visit) { self.0.visit(s); } }
++impl State for Timer { fn visit(&mut self, s: &mut dyn Visit) { let Timer { ctl, cval } = self; all!(s; ctl, cval); } }
++impl State for Request { fn visit(&mut self, s: &mut dyn Visit) { let Request { at, head, kind, sector, parts, status_at } = self; all!(s; at, head, kind, sector, status_at); list(parts, s); } }
++impl State for Queue { fn visit(&mut self, s: &mut dyn Visit) { let Queue { num, ready, desc, avail, used, seen } = self; all!(s; num, ready, desc, avail, used, seen); } }
++impl State for Slot { fn visit(&mut self, s: &mut dyn Visit) {
++    let Slot { id, features, config, q, qsel, dsel, gsel, agreed, isr, status, epoch, backlog } = self;
++    all!(s; id, features, q, qsel, dsel, gsel, agreed, isr, status, epoch); s.vec(config);
++    let mut n = backlog.len(); n.visit(s); backlog.resize_with(n, Vec::new); for f in backlog { s.vec(f); }
++} }
++impl State for Virtio { fn visit(&mut self, s: &mut dyn Visit) { let Virtio { slots, asked, left, sent } = self; list(slots, s); list(asked, s); list(left, s); s.vec(sent); } }
++impl State for Devices { fn visit(&mut self, s: &mut dyn Visit) {
++    let Devices { dctl, cctl, pmr, bpr, enabled, pend, active, prio, target, cfg, line, timer, console, input, burst, burst_max, gap, next_in, epoch, imsc, ris, ureg, disk, dsel, qsel, qnum, qready, desc, avail, used, seen, isr, status, busy, order, running,
++        disk_ns, requests, fail_sector, fail_left, log, entropy, disk_luck, jump_luck, next_jump, jump_every, jump_max, jumps, plant_rndr: _, plant_disk: _, rndrs, exit, lines: _, told: _, vio } = self;
++    all!(s; dctl, cctl, pmr, bpr, enabled, pend, active, prio, target, cfg, line, timer, burst, burst_max, gap, next_in, epoch, imsc, ris, ureg, dsel, qsel, qnum, qready, desc, avail, used, seen, isr, status, order,
++        disk_ns, requests, fail_sector, fail_left, entropy, disk_luck, jump_luck, next_jump, jump_every, jump_max, jumps, rndrs, exit, vio);
++    s.vec(console); s.vec(input); s.vec(disk); list(log, s); list(running, s);
++    let mut l: Vec<_> = std::mem::take(busy).into_iter().map(|(k, r)| (k, Some(r))).collect(); let mut n = l.len(); n.visit(s); l.resize_with(n, || ((0, 0), None));
++    for (k, r) in l { let (mut k, mut r) = (k, r.unwrap_or(Request { at: 0, head: 0, kind: 0, sector: 0, parts: vec![], status_at: 0 })); all!(s; &mut k, &mut r); busy.insert(k, r); }
++} }
+diff -ruN a/src/virtio.rs b/src/virtio.rs
+--- a/src/virtio.rs
++++ b/src/virtio.rs
+@@ -0,0 +1,276 @@
++// SPDX-License-Identifier: MIT
++//! Disks and network cards that the host serves. The guest sees eight virtio-mmio slots at 0x0a001000, 0x200 apart, on the
++//! interrupt lines from 49. What the guest asks for is laid down here and `Cpu::run` returns, so the module still imports
++//! nothing: the host answers when it wants to, and so decides what a request takes, whether it fails and what a disk keeps
++//! when the power goes.
++use crate::cpu::RAM;
++use std::collections::VecDeque;
++
++pub const SLOTS: usize = 8;
++pub const NET: u32 = 1; pub const BLOCK: u32 = 2;
++/// In front of every frame: struct virtio_net_hdr_v1.
++const HEAD: usize = 12;
++const BACKLOG: usize = 4096;
++
++#[derive(Clone, Default)]
++pub struct Queue { pub num: u32, pub ready: bool, pub desc: u64, pub avail: u64, pub used: u64, pub seen: u16 }
++#[derive(Clone, Default)]
++pub struct Slot {
++    pub id: u32, pub features: u64, pub config: Vec<u8>, pub q: [Queue; 2], pub qsel: u32, pub dsel: u32, pub gsel: u32, pub agreed: u64, pub isr: u32, pub status: u32,
++    /// Counts the resets, so that an answer to a request from before one is dropped.
++    pub epoch: u32,
++    /// Frames for which the guest has no buffer yet.
++    pub backlog: VecDeque<Vec<u8>>,
++}
++#[derive(Default)]
++pub struct Virtio {
++    pub slots: Vec<Slot>,
++    /// Requests of disks since the host looked: slot, epoch, kind, head, sector, bytes, where the status goes, pieces, and for each piece its place in ram and its length.
++    pub asked: Vec<u64>,
++    /// Frames that left: slot, time, length, and the bytes in `sent`.
++    pub left: Vec<u64>, pub sent: Vec<u8>,
++}
++
++/// A guest can put any address into a queue. One that isn't in its memory reads as 0, and nothing is written there.
++fn place(ram: &[u8], a: u64, n: u64) -> Option<usize> { let o = a.checked_sub(RAM)?; if o.checked_add(n)? <= ram.len() as u64 { Some(o as usize) } else { None } }
++fn get(ram: &[u8], a: u64, n: usize) -> u64 { let mut b = [0u8; 8]; if let Some(o) = place(ram, a, n as u64) { b[..n].copy_from_slice(&ram[o..o + n]); } u64::from_le_bytes(b) }
++fn put(ram: &mut [u8], a: u64, b: &[u8]) { if let Some(o) = place(ram, a, b.len() as u64) { ram[o..o + b.len()].copy_from_slice(b); } }
++
++/// A piece of a request: where in the guest's memory, from its start, how long, and whether it is for us to write. It is all in there.
++type Piece = (usize, usize, bool);
++/// The driver has broken the rules of Virtio. The device says so and does nothing more until it is reset.
++struct Broken;
++impl Queue {
++    /// The next chain of buffers that the guest offers.
++    fn next(&mut self, ram: &[u8]) -> Result<Option<(u16, Vec<Piece>)>, Broken> {
++        if !self.ready || self.num == 0 { return Ok(None); }
++        let offered = (get(ram, self.avail.wrapping_add(2), 2) as u16).wrapping_sub(self.seen); if offered == 0 { return Ok(None); }
++        if offered as u32 > self.num { return Err(Broken); }
++        let head = get(ram, self.avail.wrapping_add(4 + 2 * (self.seen as u64 % self.num as u64)), 2) as u16; self.seen = self.seen.wrapping_add(1);
++        let (mut i, mut parts, mut all) = (head, vec![], 0);
++        loop {
++            // A chain has each buffer once, and all of them together aren't more than there is memory.
++            if i as u32 >= self.num || parts.len() as u32 >= self.num { return Err(Broken); }
++            let d = self.desc.wrapping_add(16 * i as u64); let f = get(ram, d + 12, 2); let n = get(ram, d + 8, 4); all += n;
++            if f & 4 != 0 || all > ram.len() as u64 { return Err(Broken); }
++            parts.push((place(ram, get(ram, d, 8), n).ok_or(Broken)?, n as usize, f & 2 != 0));
++            if f & 1 == 0 { return Ok(Some((head, parts))); }
++            i = get(ram, d + 14, 2) as u16;
++        }
++    }
++    /// Hands a chain back, `n` bytes of it written. `at`: how many are handed back with it, for a frame in several.
++    fn done(&self, ram: &mut [u8], head: u16, n: u32, at: u16) {
++        let k = (get(ram, self.used.wrapping_add(2), 2) as u16).wrapping_add(at); let e = self.used.wrapping_add(4 + 8 * (k as u64 % self.num.max(1) as u64));
++        put(ram, e, &(head as u32).to_le_bytes()); put(ram, e.wrapping_add(4), &n.to_le_bytes());
++    }
++    fn publish(&self, ram: &mut [u8], n: u16) { let k = (get(ram, self.used.wrapping_add(2), 2) as u16).wrapping_add(n); put(ram, self.used.wrapping_add(2), &k.to_le_bytes()); }
++    fn quiet(&self, ram: &[u8]) -> bool { get(ram, self.avail, 2) & 1 == 1 }
++}
++
++impl Virtio {
++    /// Puts a device into a slot, before the guest starts.
++    pub fn add(&mut self, slot: usize, id: u32, features: u64, config: Vec<u8>) {
++        while self.slots.len() <= slot { self.slots.push(Slot::default()); }
++        self.slots[slot] = Slot { id, features: features | 1 << 32, config, ..Slot::default() };
++    }
++    /// `o`: from 0x0a001000. An empty slot says that it is one.
++    pub fn read(&self, o: u64, size: u32) -> u64 {
++        let empty = Slot::default(); let s = self.slots.get(o as usize >> 9).unwrap_or(&empty); let q = &s.q[s.qsel as usize & 1];
++        match o & 0x1ff {
++            0 => 0x7472_6976, 4 => 2, 8 => s.id as u64, 0xc => 0x4b52, 0x10 => if s.dsel < 2 { s.features >> (32 * s.dsel) & 0xffff_ffff } else { 0 },
++            0x34 => if s.qsel < s.queues() { 256 } else { 0 }, 0x44 => (s.qsel < 2 && q.ready) as u64, 0x60 => s.isr as u64, 0x70 => s.status as u64,
++            c @ 0x100.. => (0..1usize << size).map(|i| (*s.config.get(c as usize - 0x100 + i).unwrap_or(&0) as u64) << (8 * i)).sum(), _ => 0,
++        }
++    }
++    pub fn write(&mut self, o: u64, w: u32, t: u64, ram: &mut [u8]) {
++        let k = o as usize >> 9; let Some(s) = self.slots.get_mut(k) else { return }; if s.id == 0 { return; }
++        let queues = s.queues(); let q = &mut s.q[s.qsel as usize & 1]; let on = s.qsel < queues;
++        match o & 0x1ff {
++            0x14 => s.dsel = w, 0x24 => s.gsel = w, 0x20 if s.gsel < 2 => { let h = 32 * s.gsel; s.agreed = s.agreed & !(0xffff_ffff << h) | (w as u64) << h; } 0x30 => s.qsel = w,
++            0x38 if on => q.num = if w <= 256 && w.is_power_of_two() { w } else { 0 }, 0x44 if on => { q.ready = w == 1; q.seen = 0; } 0x64 => s.isr &= !w,
++            0x70 => { s.status = w | s.status & 0x40; if w == 0 { let (id, features, config, epoch) = (s.id, s.features, std::mem::take(&mut s.config), s.epoch + 1); *s = Slot { id, features, config, epoch, ..Slot::default() }; } }
++            0x80 if on => lo(&mut q.desc, w), 0x84 if on => hi(&mut q.desc, w), 0x90 if on => lo(&mut q.avail, w), 0x94 if on => hi(&mut q.avail, w), 0xa0 if on => lo(&mut q.used, w), 0xa4 if on => hi(&mut q.used, w),
++            0x50 => match (s.id, w) { (BLOCK, 0) => self.ask(k, ram), (NET, 1) => self.send(k, t, ram), (NET, 0) => self.fill(k, ram), _ => {} },
++            _ => {}
++        }
++    }
++    pub fn line(&self, k: usize) -> bool { self.slots.get(k).is_some_and(|s| s.isr != 0) }
++    /// Something waits for the host.
++    pub fn waits(&self) -> bool { !self.asked.is_empty() || !self.left.is_empty() }
++
++    /// Virtio 1.1, 2.6.4: what a request says doesn't depend on how it is cut. The first 16 bytes that we may read say what is wanted, the last one that we may write takes the answer.
++    fn ask(&mut self, k: usize, ram: &mut [u8]) {
++        let s = &mut self.slots[k];
++        loop {
++            let (head, parts) = match s.q[0].next(ram) { Ok(None) => return, Err(_) => return s.fail(), Ok(Some(x)) => x };
++            let (mut said, mut n) = ([0u8; 16], 0); let mut data: Vec<(usize, usize)> = vec![]; let mut room: Vec<(usize, usize)> = vec![];
++            for (o, len, ours) in parts {
++                if ours { if len > 0 { room.push((o, len)); } continue; }
++                let j = len.min(16 - n); said[n..n + j].copy_from_slice(&ram[o..o + j]); n += j; if len > j { data.push((o + j, len - j)); }
++            }
++            let Some(last) = room.last_mut() else { return s.fail() }; if n < 16 { return s.fail(); }
++            last.1 -= 1; let status = last.0 + last.1; if last.1 == 0 { room.pop(); }
++            let kind = u32::from_le_bytes(said[..4].try_into().unwrap()); let parts = match kind { 0 | 8 => room, 1 => data, _ => vec![] };
++            self.asked.extend([k as u64, s.epoch as u64, kind as u64, head as u64, u64::from_le_bytes(said[8..].try_into().unwrap()), parts.iter().map(|p| p.1 as u64).sum(), status as u64, parts.len() as u64]);
++            for p in &parts { self.asked.extend([p.0 as u64, p.1 as u64]); }
++        }
++    }
++    /// The host's answer to a request: `written` bytes went into the guest's memory, and how it ended (0, 1 for an I/O error, 2 for a request it doesn't know).
++    pub fn answer(&mut self, k: usize, epoch: u32, head: u16, status_at: usize, written: u32, status: u8, ram: &mut [u8]) {
++        let s = &mut self.slots[k]; if s.epoch != epoch || s.status & 0x40 != 0 { return; }
++        ram[status_at] = status; s.q[0].done(ram, head, written + 1, 0); s.q[0].publish(ram, 1); if !s.q[0].quiet(ram) { s.isr |= 1; }
++    }
++    fn send(&mut self, k: usize, t: u64, ram: &mut [u8]) {
++        let s = &mut self.slots[k]; let mut any = false;
++        loop {
++            let (head, parts) = match s.q[1].next(ram) { Ok(None) => break, Err(_) => return s.fail(), Ok(Some(x)) => x };
++            let from = self.sent.len(); let mut skip = HEAD;
++            for (o, n, _) in parts { let j = skip.min(n); skip -= j; self.sent.extend_from_slice(&ram[o + j..o + n]); }
++            self.left.extend([k as u64, t, (self.sent.len() - from) as u64]); s.q[1].done(ram, head, 0, 0); s.q[1].publish(ram, 1); any = true;
++        }
++        if any && !s.q[1].quiet(ram) { s.isr |= 1; }
++    }
++    /// A frame reaches the card. True if the guest will see it, now or once it has a buffer.
++    pub fn receive(&mut self, k: usize, frame: Vec<u8>, ram: &mut [u8]) -> bool {
++        let s = &mut self.slots[k]; if s.status & 4 == 0 || s.backlog.len() >= BACKLOG { return false; } // no driver yet, as with a cable in a computer that boots
++        s.backlog.push_back(frame); self.fill(k, ram); true
++    }
++    fn fill(&mut self, k: usize, ram: &mut [u8]) {
++        let s = &mut self.slots[k]; let mut any = false; let merge = s.agreed >> 15 & 1 == 1;
++        while let Some(f) = s.backlog.front() {
++            let whole = HEAD + f.len(); let before = s.q[0].seen; let (mut at, mut used) = (0usize, vec![]);
++            // The card has checked the sums, as far as the guest is told: what is wrong in a frame on purpose reaches the program.
++            let mut h = [0u8; HEAD]; if s.agreed >> 1 & 1 == 1 { h[0] = 2; }
++            if f.len() > 1514 && s.agreed >> 7 & 1 == 1 && f.len() > 54 { h[1] = 1; h[2..4].copy_from_slice(&(34 + 4 * (f[46] as u16 >> 4)).to_le_bytes()); h[4..6].copy_from_slice(&1448u16.to_le_bytes()); }
++            while at < whole {
++                let (head, parts) = match s.q[0].next(ram) { Ok(None) => break, Err(_) => return s.fail(), Ok(Some(x)) => x }; let from = at;
++                for (mut o, n, w) in parts { if !w { continue; } let end = o + n;
++                    while o < end && at < whole { if at < HEAD { ram[o] = h[at]; o += 1; at += 1; } else { let j = (end - o).min(whole - at); ram[o..o + j].copy_from_slice(&f[at - HEAD..at - HEAD + j]); o += j; at += j; } } }
++                used.push((head, (at - from) as u32)); if !merge { break; }
++            }
++            if at < whole && merge { s.q[0].seen = before; break; } // not enough buffers: later
++            if used.is_empty() { break; }
++            if at == whole { // in the first buffer, how many there are
++                let head = used[0].0; let d = s.q[0].desc + 16 * head as u64; let (a, n) = (get(ram, d, 8), get(ram, d + 8, 4)); if n >= 12 { put(ram, a + 10, &(used.len() as u16).to_le_bytes()); }
++            }
++            for (i, (head, n)) in used.iter().enumerate() { s.q[0].done(ram, *head, if at == whole { *n } else { 0 }, i as u16); } s.q[0].publish(ram, used.len() as u16);
++            s.backlog.pop_front(); any = true;
++        }
++        if any && !s.q[0].quiet(ram) { s.isr |= 1; }
++    }
++}
++impl Slot {
++    fn queues(&self) -> u32 { match self.id { NET => 2, BLOCK => 1, _ => 0 } }
++    /// DEVICE_NEEDS_RESET, and an interrupt that says that something else than a queue has changed.
++    fn fail(&mut self) { self.status |= 0x40; self.isr |= 2; for q in &mut self.q { q.ready = false; } }
++}
++fn lo(a: &mut u64, v: u32) { *a = *a & !0xffff_ffff | v as u64 }
++fn hi(a: &mut u64, v: u32) { *a = *a & 0xffff_ffff | (v as u64) << 32 }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    /// Drivers that write anything anywhere. Nothing may panic, and what the host is asked for must lie in the guest's memory.
++    #[test]
++    fn a_broken_driver_stays_in_the_guest() {
++        let (mut seed, mut asked, mut sent, mut got, mut failed) = (1u64, 0, 0, 0, 0);
++        let mut any = move |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed % n };
++        for round in 0..400_000 { let mild = round & 8 == 0;
++            let mut ram = vec![0u8; N]; let mut v = Virtio::default(); let kind = if round & 1 == 0 { BLOCK } else { NET }; v.add(0, kind, u64::MAX, vec![0; 16]);
++            // Addresses that are right, just wrong, or nonsense.
++            let mut at = |any: &mut dyn FnMut(u64) -> u64| match if mild { 7 } else { any(8) } { 0 => any(u64::MAX), 1 => RAM - any(32), 2 => RAM + N as u64 - any(64), 3 => RAM + N as u64 + any(64), _ => RAM + any(N as u64) };
++            for i in 0..256usize { let d = 0x1000 + 16 * i; let (a, n, f, x) = (at(&mut any), if mild { any(300) } else if any(8) == 0 { any(1 << 32) } else { any(3000) }, any(if round & 2 == 0 { 4 } else { 8 }), any(if round & 4 == 0 { 8 } else { 300 }));
++                ram[d..d + 8].copy_from_slice(&a.to_le_bytes()); ram[d + 8..d + 12].copy_from_slice(&(n as u32).to_le_bytes()); ram[d + 12..d + 14].copy_from_slice(&(f as u16).to_le_bytes()); ram[d + 14..d + 16].copy_from_slice(&(x as u16).to_le_bytes()); }
++            v.write(0x70, 0xf, 0, &mut ram);
++            for q in 0..2u32 {
++                let ring = 0x2000 + 0x1000 * q as u64; let wild = any(20) == 0; let place = |any: &mut dyn FnMut(u64) -> u64, a: u64| if wild { any(u64::MAX) } else { a };
++                let (d, a, u) = (place(&mut any, RAM + 0x1000), place(&mut any, RAM + ring), place(&mut any, RAM + ring + 0x800));
++                for i in 0..256usize { let r = ring as usize + 4 + 2 * i; ram[r] = any(8) as u8; } ram[ring as usize + 2] = any(5) as u8; if any(30) == 0 { ram[ring as usize + 3] = 0x80; }
++                v.write(0x30, q, 0, &mut ram); let most = if any(4) == 0 { 6 } else { 2 }; v.write(0x38, [8, 256, 0, 7, 4096, u32::MAX][any(most) as usize], 0, &mut ram);
++                for (o, x) in [(0x80, d), (0x90, a), (0xa0, u)] { v.write(o, x as u32, 0, &mut ram); v.write(o + 4, (x >> 32) as u32, 0, &mut ram); } v.write(0x44, 1, 0, &mut ram);
++            }
++            if kind == NET { got += v.receive(0, vec![7; any(3000) as usize], &mut ram) as u32; }
++            v.write(0x50, 0, 0, &mut ram); v.write(0x50, 1, 0, &mut ram);
++            let mut i = 0; while i < v.asked.len() { let w = v.asked[i..i + 8].to_vec(); asked += 1; assert!(w[6] < N as u64); let mut sum = 0;
++                for p in 0..w[7] as usize { let (o, n) = (v.asked[i + 8 + 2 * p], v.asked[i + 9 + 2 * p]); assert!(o + n <= N as u64); sum += n; } assert!(sum == w[5]);
++                v.answer(0, w[1] as u32, w[3] as u16, w[6] as usize, 0, 0, &mut ram); i += 8 + 2 * w[7] as usize; }
++            sent += v.left.len() / 3; failed += (v.read(0x70, 2) & 0x40 != 0) as u32; assert!(ram.len() == N);
++        }
++        println!("{asked} requests, {sent} frames sent, {got} received, {failed} of 400000 devices said that they need a reset"); assert!(asked > 5000 && sent > 1000 && got > 1000 && failed > 1000);
++    }
++    const N: usize = 1 << 16; const DESC: u64 = 0x1000; const RING: u64 = 0x2000; const USED: u64 = 0x800;
++    /// A card or a disk with a driver that has agreed to `features`. Each queue has 8 buffers, its descriptors at DESC and the rings at RING, 0x1000 further for queue 1.
++    fn driver(kind: u32, features: u64) -> (Virtio, Vec<u8>) {
++        let mut ram = vec![0u8; N]; let mut v = Virtio::default(); v.add(0, kind, features, vec![1, 2, 3, 4]);
++        for h in 0..2 { v.write(0x24, h, 0, &mut ram); v.write(0x20, (features >> (32 * h)) as u32, 0, &mut ram); }
++        for q in 0..2u32 { v.write(0x30, q, 0, &mut ram); v.write(0x38, 8, 0, &mut ram); let r = RAM + RING + 0x1000 * q as u64;
++            for (o, a) in [(0x80, RAM + DESC + 0x100 * q as u64), (0x90, r), (0xa0, r + USED)] { v.write(o, a as u32, 0, &mut ram); v.write(o + 4, (a >> 32) as u32, 0, &mut ram); } v.write(0x44, 1, 0, &mut ram); }
++        v.write(0x70, 0xf, 0, &mut ram); (v, ram)
++    }
++    /// Offers a chain of (place, length, for the device to write) in queue `q`, from descriptor `at` on.
++    fn offer(ram: &mut [u8], q: u64, at: u64, parts: &[(u64, u32, bool)]) {
++        for (i, &(o, n, ours)) in parts.iter().enumerate() { let i = i as u64; let d = RAM + DESC + 0x100 * q + 16 * (at + i); let more = i + 1 < parts.len() as u64;
++            put(ram, d, &(RAM + o).to_le_bytes()); put(ram, d + 8, &n.to_le_bytes()); put(ram, d + 12, &(more as u16 | (ours as u16) << 1).to_le_bytes()); put(ram, d + 14, &((at + i + 1) as u16).to_le_bytes()); }
++        let r = RAM + RING + 0x1000 * q; let k = get(ram, r + 2, 2); put(ram, r + 4 + 2 * (k % 8), &(at as u16).to_le_bytes()); put(ram, r + 2, &(k as u16 + 1).to_le_bytes());
++    }
++    /// What came back in queue `q`: how many, and the n-th's head and length.
++    fn back(ram: &[u8], q: u64, n: u64) -> (u64, u64, u64) { let u = RAM + RING + USED + 0x1000 * q; (get(ram, u + 2, 2), get(ram, u + 4 + 8 * n, 4), get(ram, u + 8 + 8 * n, 4)) }
++
++    #[test]
++    fn a_frame_waits_for_buffers_and_then_is_whole() {
++        let (mut v, mut ram) = driver(NET, 1 << 1 | 1 << 15); let frame: Vec<u8> = (0..1000u32).map(|i| (i * 7) as u8).collect();
++        assert!(v.receive(0, frame.clone(), &mut ram)); assert!(back(&ram, 0, 0).0 == 0 && !v.line(0));
++        offer(&mut ram, 0, 0, &[(0x8000, 600, true)]); v.write(0x50, 0, 0, &mut ram); assert!(back(&ram, 0, 0).0 == 0, "one buffer isn't enough");
++        // A copy of the machine has the frame that waits, too.
++        use crate::cpu::state::{Load, Save, State}; let mut s = Save::default(); v.visit(&mut s); let mut w = Virtio::default(); let mut l = Load(&s.0); w.visit(&mut l); assert!(l.0.is_empty()); let mut other = ram.clone();
++        for (v, ram) in [(&mut v, &mut ram), (&mut w, &mut other)] {
++            offer(ram, 0, 1, &[(0x9000, 600, true)]); v.write(0x50, 0, 0, ram);
++            assert!(back(ram, 0, 0) == (2, 0, 600) && back(ram, 0, 1) == (2, 1, 412) && v.line(0));
++            assert!(ram[0x8000] == 2, "the sums are said to be right"); assert!(ram[0x8001..0x800a] == [0; 9] && ram[0x800a..0x800c] == [2, 0], "in two buffers");
++            assert!([&ram[0x800c..0x8258], &ram[0x9000..0x919c]].concat() == frame);
++        }
++    }
++    #[test]
++    fn a_frame_leaves_as_it_is() {
++        let (mut v, mut ram) = driver(NET, 0); for i in 0..100 { ram[0x8000 + i] = i as u8; ram[0x9000 + i] = 100 + i as u8; }
++        offer(&mut ram, 1, 0, &[(0x8000, 20, false), (0x9000, 50, false)]); v.write(0x50, 1, 77, &mut ram);
++        assert!(v.left == [0, 77, 58] && v.sent == (12..20).chain(100..150).collect::<Vec<u8>>() && back(&ram, 1, 0) == (1, 0, 0));
++    }
++    #[test]
++    fn a_request_is_told_with_every_piece_and_its_answer_counts_once() {
++        let (mut v, mut ram) = driver(BLOCK, 0); ram[0x8000..0x8010].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
++        let parts = [(0x8000, 16, false), (0x9000, 512, true), (0xa000, 1024, true), (0xb000, 512, true), (0xc000, 1024, true), (0xd000, 1, true)];
++        offer(&mut ram, 0, 0, &parts); v.write(0x50, 0, 0, &mut ram);
++        assert!(v.asked == [0, 0, 0, 0, 5, 3072, 0xd000, 4, 0x9000, 512, 0xa000, 1024, 0xb000, 512, 0xc000, 1024]);
++        ram[0xd000] = 9; let mut again = (v.slots[0].clone(), ram.clone());
++        v.answer(0, 0, 0, 0xd000, 3072, 1, &mut ram); assert!(ram[0xd000] == 1 && back(&ram, 0, 0) == (1, 0, 3073) && v.line(0));
++        // The guest resets the disk and starts it again. The answer to a request from before that isn't for it.
++        std::mem::swap(&mut v.slots[0], &mut again.0); let mut ram = again.1; v.write(0x70, 0, 0, &mut ram);
++        v.answer(0, 0, 0, 0xd000, 3072, 1, &mut ram); assert!(ram[0xd000] == 9 && back(&ram, 0, 0).0 == 0 && !v.line(0)); assert!(v.read(0x100, 2) == 0x0403_0201, "it is still the same disk");
++    }
++    /// Is the driver told that it has to reset the device?
++    fn failed(v: &Virtio) -> bool { v.read(0x70, 2) & 0x40 != 0 }
++    #[test]
++    fn a_ring_goes_round_at_its_own_length_and_begins_anew_with_its_queue() {
++        let (mut v, mut ram) = driver(NET, 0);
++        for n in 0..20 { ram[0x8000 + 12] = n; offer(&mut ram, 1, n as u64 % 8, &[(0x8000, 13, false)]); v.write(0x50, 1, 0, &mut ram); assert!(!failed(&v) && v.sent[..] == (0..=n).collect::<Vec<u8>>()[..], "frame {n}"); }
++        assert!(back(&ram, 1, 3) == (20, 3, 0), "the answer to frame 19"); assert!((8..20).all(|n| back(&ram, 1, n) == (20, 0, 0)), "an answer past the ring's end");
++        // The driver takes the queue away and gives it back, empty.
++        let r = RING as usize + 0x1000; ram[r..r + 0x900].fill(0); v.write(0x30, 1, 0, &mut ram); v.write(0x44, 0, 0, &mut ram); v.write(0x44, 1, 0, &mut ram);
++        ram[0x8000 + 12] = 99; offer(&mut ram, 1, 0, &[(0x8000, 13, false)]); v.write(0x50, 1, 0, &mut ram); assert!(!failed(&v) && v.sent.last() == Some(&99) && v.sent.len() == 21);
++    }
++    #[test]
++    fn what_no_driver_may_do_stops_the_device() {
++        // More than the ring has room for.
++        let (mut v, mut ram) = driver(NET, 0); for n in 0..9 { offer(&mut ram, 1, n % 8, &[(0x8000, 13, false)]); } v.write(0x50, 1, 0, &mut ram); assert!(failed(&v) && v.left.is_empty() && v.line(0));
++        // As much as there is memory, and a byte more, by naming the same memory again.
++        for more in [0, 1] {
++            let (mut v, mut ram) = driver(NET, 0); offer(&mut ram, 1, 0, &[(0, N as u32 / 2, false), (0, N as u32 / 2 - 1, false), (0, 1 + more, false)]); v.write(0x50, 1, 0, &mut ram);
++            assert!(failed(&v) == (more == 1) && v.sent.len() == if more == 1 { 0 } else { N - HEAD });
++        }
++        // A disk that waits for its reset doesn't answer what it was asked before.
++        let (mut v, mut ram) = driver(BLOCK, 0); offer(&mut ram, 0, 0, &[(0x8000, 16, false), (0x9000, 512, true), (0xd000, 1, true)]); v.write(0x50, 0, 0, &mut ram); assert!(v.asked.len() == 10);
++        offer(&mut ram, 0, 3, &[(0x8000, 15, false), (0xd000, 1, true)]); v.write(0x50, 0, 0, &mut ram); assert!(failed(&v)); ram[0xd000] = 9;
++        v.answer(0, 0, 0, 0xd000, 512, 0, &mut ram); assert!(ram[0xd000] == 9 && back(&ram, 0, 0).0 == 0);
++    }
++}

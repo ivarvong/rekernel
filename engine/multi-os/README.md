@@ -10,7 +10,7 @@ A whole arm64 computer in one WebAssembly module that imports nothing: a process
 
 The machine can also [compile itself](bootstrap/README.md): the Rust compiler runs in it, under Linux, and gives the module that it runs in, byte for byte. Rust's standard library comes ready-made.
 
-This is another machine than the one that [`engine/library`](../library/README.md) uses. That one runs unkernel's Linux, which is compiled to WebAssembly and patched for it, and is faster for programs that live in system calls. Here the kernel is interpreted too.
+This is another machine than the one that [`engine/library`](../library/README.md) uses by default. That one runs unkernel's Linux, which is compiled to WebAssembly and patched for it, and is faster for programs that live in system calls. Here the kernel is interpreted too. The library can also run [Linux and FreeBSD on this machine](../library/kernels/README.md), in a build with a network card and more faults. This page is about the scripts and the build without them.
 
 ## What you can do
 

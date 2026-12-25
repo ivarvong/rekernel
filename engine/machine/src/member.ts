@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 // One machine of a world, behind an interface that can cross a process or network boundary: everything in and out is data.
-import { type Digest, type Exit, type Faults, type Image, Machine, type MachineOptions, type PowerMode, type Snapshot, SnapshotRefused } from "./machine.ts";
+import { type Digest, type Exit, type Faults, type Image, Machine as Patched, type MachineOptions, type PowerMode, type Snapshot, SnapshotRefused } from "./machine.ts";
+import { WholeMachine, type WholeSnapshot } from "./whole.ts";
+
+/** Either kind of machine: they do the same for a world. */
+export type Machine = Patched | WholeMachine;
+const boot = (o: MachineOptions): Promise<Machine> => (o.image.whole ? WholeMachine.boot(o) : Patched.boot(o));
+const restore = (s: Snapshot, o: Omit<MachineOptions, "seed"> & { seed?: string | number }): Promise<Machine> => (o.image.whole ? WholeMachine.restore(s as WholeSnapshot, o) : Patched.restore(s, o));
 
 export interface Inbound { bytes: Uint8Array; at: number }
 export interface Outbound { bytes: Uint8Array; t: number }
@@ -57,7 +63,7 @@ export class LocalMember implements Member {
 	}
 	static async start(i: number, n: NodeSpec, s: Start, trace?: boolean): Promise<LocalMember> {
 		const m = new LocalMember(i, n, trace);
-		m.machine = "from" in s ? await Machine.restore(s.from as Snapshot, { ...m.#opts, seed: s.seed }) : await Machine.boot({ ...m.#opts, seed: s.seed });
+		m.machine = "from" in s ? await restore(s.from as Snapshot, { ...m.#opts, seed: s.seed }) : await boot({ ...m.#opts, seed: s.seed });
 		return m;
 	}
 	#take(frames: Inbound[]): void { if (!this.machine.exit) for (const f of frames) this.machine.receive(f.bytes, f.at); }
@@ -87,7 +93,7 @@ export class LocalMember implements Member {
 		}
 	}
 	async #reboot(at: number, mode: PowerMode): Promise<void> {
-		const old = this.machine, m = await old.reboot(at, mode);
+		const old = this.machine, m: Machine = await old.reboot(at, mode);
 		// What it sent after that instant, it didn't: the kernel's own work isn't cut short.
 		this.#out = this.#out.filter((f) => f.t <= at);
 		this.#crashes.push({

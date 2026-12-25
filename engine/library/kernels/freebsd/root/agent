@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# Listens on the console for commands, and frames its answers so that they can be told from what programs print.
+B=/.rekernel/rescue W=/.rekernel/work
+frame() { printf '\036%s\037' "$*"; }
+# For setup: its address in the network of machines, the disk at /data, and a FreeBSD system of the user's own to run programs in.
+net() { $B ifconfig vtnet0 inet $1/24 up || frame bad "no network"; }
+disk() {
+	# Always checked: a power cut can also lose the note on the disk that it was in use.
+	$B fsck_ffs -f -p $1 > $W/fsck 2>&1 || $B fsck_ffs -f -y $1 >> $W/fsck 2>&1
+	$B mount -t ufs -o noatime $1 /data 2>> $W/fsck || frame bad "the disk doesn't mount as UFS: $($B tail -n 5 $W/fsck)"
+}
+inside() { R=$1; $B mkdir -p $R/dev $R/data $R/tmp; $B chmod 1777 $R/tmp; $B mount -t devfs devfs $R/dev && $B mount_nullfs /data $R/data || frame bad "no /dev or /data in the root"; }
+. /.rekernel/setup
+into() { if [ -n "$R" ]; then exec $B chroot $R /bin/sh -c "$1"; else exec /bin/sh -c "$1"; fi; }
+serve() {
+	/.rekernel/base64 -d < $W/$1.in > $W/$1.sh
+	(into "$($B cat $W/$1.sh)") < /dev/null > $W/$1.out 2>&1; c=$?
+	[ -e $W/$1.out ] && [ -x $B ] || { frame lost $1; return; }
+	/.rekernel/base64 -w 1000 < $W/$1.out > $W/$1.b64
+	while read -r l; do printf '\036out %s %s\037' $1 "$l"; done < $W/$1.b64
+	frame end $1 $c; $B rm -f $W/$1.*
+}
+if [ -n "$RUN" ]; then { (into "$RUN") < /dev/null; frame ran $?; } & fi
+frame up
+while read -r id text; do [ -d $W ] && [ -x $B ] || { frame lost $id; continue; }; echo "$text" > $W/$id.in; serve $id & done

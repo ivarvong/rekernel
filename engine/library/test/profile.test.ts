@@ -7,32 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { boot, burn, burnPie, busy, busybox, drive, one, state, tar } from "./help.ts";
+import { BOOT, boot, burn, burnPie, busy, busybox, drive, one, state, tar } from "./help.ts";
+import { program } from "./program.ts";
 import { type Profile, type World, folded, loadKernel, replay } from "../src/node.ts";
 import { Elf } from "../../trace/src/symbols.ts";
 
-/** An arm64 program of a few functions, with a symbol table. A number is an instruction, a text a jump: "bl leaf". */
-function program(code: Record<string, (number | string)[]>): Uint8Array {
-	const at = new Map<string, number>(), words: number[] = [], names = Object.keys(code), base = 0x400000, start = 120, enc = new TextEncoder();
-	for (const [name, list] of Object.entries(code)) { at.set(name, words.length); for (const x of list) if (typeof x === "string" && x.endsWith(":")) at.set(x.slice(0, -1), words.length); else words.push(0); }
-	let i = 0;
-	for (const list of Object.values(code)) for (const x of list) {
-		if (typeof x === "number") { words[i++] = x; continue; }
-		if (x.endsWith(":")) continue;
-		const [op, to] = x.split(" ") as [string, string], d = at.get(to)! - i;
-		words[i++] = (op === "bl" ? 0x94000000 | (d & 0x3ffffff) : op === "b.ne" ? 0x54000001 | (d & 0x7ffff) << 5 : op === "cbz" ? 0xb4000000 | (d & 0x7ffff) << 5 : /* adr x10 */ 0x1000000a | (d & 0x7ffff) << 5) >>> 0;
-	}
-	const text = start + 4 * words.length, strings = enc.encode(`\0${names.join("\0")}\0`), syms = text + (-text & 7), str = syms + 24 * (names.length + 1), sections = str + strings.length + (-(str + strings.length) & 7), b = new Uint8Array(sections + 3 * 64), dv = new DataView(b.buffer);
-	const u = (o: number, ...v: number[]): void => v.forEach((x, k) => dv.setBigUint64(o + 8 * k, BigInt(x), true));
-	b.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]); dv.setUint16(16, 2, true); dv.setUint16(18, 183, true); dv.setUint32(20, 1, true);
-	u(24, base + start, 64, sections); [64, 56, 1, 64, 3, 0].forEach((x, k) => dv.setUint16(52 + 2 * k, x, true));
-	dv.setUint32(64, 1, true); dv.setUint32(68, 5, true); u(72, 0, base, base, b.length, b.length, 0x10000);
-	words.forEach((w, k) => dv.setUint32(start + 4 * k, w, true));
-	names.forEach((n, k) => { const o = syms + 24 * (k + 1); dv.setUint32(o, names.slice(0, k).reduce((x, y) => x + enc.encode(y).length + 1, 1), true); b[o + 4] = 0x12; dv.setUint16(o + 6, 1, true); u(o + 8, base + start + 4 * at.get(n)!); });
-	b.set(strings, str);
-	dv.setUint32(sections + 64 + 4, 2, true); u(sections + 64 + 16, 0, syms, str - syms); dv.setUint32(sections + 64 + 40, 2, true); dv.setUint32(sections + 128 + 4, 3, true); u(sections + 128 + 16, 0, str, strings.length);
-	return b;
-}
 const x0 = (n: number): number => (0xd2800000 | n << 5) >>> 0, push = 0xa9bf7bfd, pop = 0xa8c17bfd, ret = 0xd65f03c0;
 const tiny = program({
 	_start: ["bl light", "bl heavy", "bl again", x0(200), "bl deep", x0(0), 0xd2800ba8 /* movz x8, #93: exit */, 0xd4000001],
@@ -104,14 +83,17 @@ describe("profile", { concurrency: 2 }, () => {
 	});
 	test("a branch gives the samples that the original gives from there on", async () => {
 		const s = { ...one(), watch: { profile: 100 } }, w = await boot(s);
-		await w.run({ for: "3ms" });
-		const moment = await w.snapshot(), before = w.profile(), late = await (await boot({ ...one(), watch: {} }).then(async (x) => { await x.run({ for: "3ms" }); return x.snapshot(); })).branch({ watch: { profile: 100 } }), b = await moment.branch();
+		// The server has begun to compute.
+		if (BOOT) await w.waitFor((e) => e.type === "start" && e.program === "/bin/kv");
+		const at = BOOT ? w.t + 300_000 : 3e6;
+		await w.run({ until: at });
+		const moment = await w.snapshot(), before = w.profile(), late = await (await boot({ ...one(), watch: {} }).then(async (x) => { await x.run({ until: at }); return x.snapshot(); })).branch({ watch: { profile: 100 } }), b = await moment.branch();
 		for (const x of [w, b, late]) await x.run({ for: "2ms" });
 		const sum = (p: Profile[]): Record<string, number> => p.flatMap((q) => q.samples).reduce<Record<string, number>>((o, x) => { const k = JSON.stringify([x.program, x.stack]); o[k] = (o[k] ?? 0) + x.count; return o; }, {});
 		assert.ok(total(b.profile()) > 100);
 		assert.deepEqual(sum([before, b.profile()]), sum([w.profile()]));
 		assert.equal(folded(late.profile()), folded(b.profile()));
-		const back = await w.rewind("5ms");
+		const back = await w.rewind(at + 2e6);
 		const all = sum([back.profile()]);
 		assert.ok(Object.entries(sum([before])).every(([k, n]) => all[k]! >= n), "a rewound world's profile is of all of the run");
 		for (const x of [w, b, late, back]) await x.dispose();
@@ -144,7 +126,7 @@ describe("profile", { concurrency: 2 }, () => {
 		await using w = await boot(spec());
 		assert.throws(() => w.profile(), /nobody has looked/);
 		const { sampler: _, ...kernel } = await loadKernel();
-		await assert.rejects(boot(spec({ kernel, watch: { profile: 1000 } })), /without a `sampler`/);
+		if (!BOOT) await assert.rejects(boot(spec({ kernel, watch: { profile: 1000 } })), /without a `sampler`/); // another kernel stops by itself for a sample
 		await using v = await boot(spec({ watch: { profile: 1000 } }));
 		const going = v.run({ for: "1ms" });
 		assert.throws(() => v.profile(), /running/);

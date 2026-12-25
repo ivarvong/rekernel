@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { type Event, Mismatch, NotReached, type Property, type World, always, explain, explainWaiting, explore, loadSnapshot, printed, received, replay, defineScenario, seeWrites, sometimes, unflushed, writes } from "../src/node.ts";
 import { seedsOf } from "../src/explore.ts";
-import { boot, busybox, flakyTest, guest, tar } from "./help.ts";
+import { FREEBSD, boot, busybox, flakyTest, guest, tar } from "./help.ts";
 
 const with1 = (run: string, more = {}): { machines: Record<string, object> } => ({ machines: { m: { files: { "/bin/guest": guest }, run, ...more } } });
 const link = (name: string, to: string): Uint8Array => { const h = new Uint8Array(512), put = (s: string, o: number): void => h.set(new TextEncoder().encode(s), o); put(name, 0); put("0000777", 100); put("00000000000", 124); put("2", 156); put(to, 157); put("ustar", 257); return h; };
@@ -208,13 +208,13 @@ describe("what three more developers ran into", { concurrency: 3 }, () => {
 		await w.run({ for: "20ms" });
 		const v = await (await w.snapshot()).branch();
 		for (const x of [w, v]) {
-			assert.ok(x.waiting.some((c) => c.pid === mother.pid && c.name === "waitid"), x.waiting.map(explainWaiting).join("\n"));
+			assert.ok(x.waiting.some((c) => c.pid === mother.pid && /^wait(id|6)$/.test(c.name)), x.waiting.map(explainWaiting).join("\n"));
 			assert.ok(x.waiting.every((c) => c.began <= x.t && c.program === "/bin/guest"));
 		}
 	});
 	test("accept() and socket() name the socket that they give", async () => {
 		const w = await boot({ machines: { m: {} } });
-		await w.exec("m", "(echo hello | nc -l -p 99 > /tmp/got) & sleep 0.01; echo hi | nc 127.0.0.1 99; cat /tmp/got");
+		await w.exec("m", `(echo hello | nc -l ${FREEBSD ? "-N" : "-p"} 99 > /tmp/got) & sleep 0.05; echo hi | nc ${FREEBSD ? "-N" : ""} 127.0.0.1 99; cat /tmp/got`);
 		const calls = w.events.filter((e) => e.type === "call"), a = calls.find((c) => /^accept/.test(c.name))!;
 		assert.ok(a.files.length === 2 && a.files[0] !== a.files[1]);
 		assert.ok(calls.some((c) => received(c)?.text === "hi\n" && c.file === a.files[1]) || calls.some((c) => c.file === a.files[1]));
