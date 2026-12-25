@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<!-- SPDX-License-Identifier: MIT -->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>rekernel control panel</title>
+<meta name="description" content="Linux runs programs in this page. Cut the power, lose packets, see what breaks, and go back.">
+<link rel="stylesheet" href="style.css">
+<header>
+	<strong>rekernel</strong>
+	<label class="pick"><span>Run</span><select id="scenario"></select></label>
+	<label class="pick" id="on"><span>on</span><select id="system"></select></label>
+	<button id="share" type="button">Share</button>
+</header>
+<main>
+	<section class="intro">
+		<h1 id="title">Linux in this page</h1>
+		<p id="about"></p>
+		<div id="options"></div>
+		<p id="hint"></p>
+	</section>
+	<section class="scale" aria-label="The run so far">
+		<div class="readout"><div id="time">0 ms</div><div id="verdict"></div><p id="said" class="heard" role="status"></p></div>
+		<canvas id="timeline" tabindex="0" role="slider" aria-label="Moment of the run" aria-valuemin="0" aria-valuenow="0"></canvas>
+		<div class="moments"><button id="back" type="button" class="strong" hidden></button><span id="moments"></span><button id="again" type="button">Run it again</button></div>
+		<p id="note" role="status"></p>
+	</section>
+	<section class="break" aria-label="Faults"><h2>Break it</h2><div id="buttons"></div><div id="sliders"></div></section>
+	<div class="work">
+		<section class="term"><div class="tabs" id="terms" role="tablist"></div>
+			<pre id="screen" tabindex="0" aria-label="Terminal"></pre>
+			<form id="line" hidden><input id="command" aria-label="Command for the shell" placeholder="Type a command" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><button>Enter</button><button type="button" id="stop">Ctrl-C</button></form>
+		</section>
+		<section class="tele"><div class="tabs" id="views" role="tablist"></div>
+			<div id="trace"><div class="filter"><select id="kind" aria-label="Kind of event"></select><input id="find" type="search" aria-label="Only events with this text" placeholder="Only with this text" autocapitalize="off" spellcheck="false"></div><ol id="rows"></ol></div>
+			<div id="profile" hidden><p id="about-profile"></p><div id="flame"></div></div>
+			<div id="risk" hidden><p>These writes aren't on the disk yet, and a power cut can lose them. Files made by <code>cp</code> or <code>cat</code>, and new folders, don't show here.</p><ul id="files"></ul></div>
+		</section>
+	</div>
+	<footer><p>Everything runs in this tab, and nothing is sent anywhere. Times are the machine's own: one instruction takes one nanosecond.</p>
+		<details id="licences"><summary>Licences</summary><p>This page is MIT. It carries Linux and BusyBox (GPL-2.0), unkernel's emulator (GPL-2.0-or-later), SQLite, Valkey, OpenSSL, musl and others.</p><!--notices--></details></footer>
+</main>
+<div class="transport"><button id="play" type="button">Pause</button><button id="step" type="button">Step</button><label class="pick"><span>Speed</span><select id="pace"></select></label><button id="power" type="button" class="hot">Cut the power</button></div>
+<dialog id="sharing" aria-labelledby="sharing-title"><h2 id="sharing-title">Share this run</h2><p>Whoever opens this gets the same run, and can go on from here. It includes what you typed into the shell.</p><textarea id="shared" readonly rows="4" aria-label="This run as text"></textarea><p><button type="button" id="copy" class="strong">Copy</button></p><h2>Open a run</h2><textarea id="pasted" rows="3" aria-label="A run as text" placeholder="Paste a shared run"></textarea><p><button type="button" id="open">Open it</button> <button type="button" id="close">Close</button></p></dialog>
+<script type="module" src="page.js"></script>
+</html>

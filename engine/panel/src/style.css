@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: MIT */
+:root { color-scheme: light dark; --bg: light-dark(#e6e8eb, #141517); --panel: light-dark(#f7f7f8, #1d1f22); --ink: light-dark(#111214, #f1f2f3); --soft: light-dark(#53575e, #a4a8af); --hair: light-dark(#c3c6cb, #3b3e43); --hot: light-dark(#e64600, #ff6a26); --hotfill: #ff5c12; --screen: light-dark(#17181b, #0c0d0e); }
+:root[data-theme="light"] { color-scheme: light } :root[data-theme="dark"] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+.heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%) }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif; overflow-x: clip; padding-bottom: 76px }
+header, main, .transport { padding-inline: max(16px, calc((100vw - 1240px) / 2)) }
+header { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding-block: 10px; border-bottom: 1px solid var(--hair) }
+header strong { font-size: 18px; letter-spacing: -.01em }
+#share { margin-left: auto }
+h1 { font-size: clamp(28px, 5vw, 44px); line-height: 1.06; letter-spacing: -.025em; font-weight: 640; margin: 22px 0 8px; text-wrap: balance }
+h2 { font-size: 17px; margin: 0 0 10px; font-weight: 620 }
+p { margin: 0 0 10px; max-width: 68ch } #hint { color: var(--soft) }
+button, select, input, textarea { font: inherit; font-size: 16px; color: inherit }
+button, select, input { min-height: 44px; border-radius: 8px; border: 1px solid var(--hair); background: var(--panel); padding: 0 14px }
+button { cursor: pointer; font-weight: 560 } button:hover:not(:disabled) { border-color: var(--ink) } button:disabled { opacity: .45; cursor: default }
+button.strong { background: var(--ink); color: var(--bg); border-color: var(--ink) } button.hot { background: var(--hotfill); color: #16110e; border-color: var(--hotfill) }
+:focus-visible { outline: 3px solid var(--hot); outline-offset: 2px }
+.pick { display: flex; align-items: center; gap: 8px; color: var(--soft) } .pick select { color: var(--ink); padding-inline: 10px; max-width: 62vw }
+#options { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 4px 0 10px } fieldset { border: 0; padding: 0; margin: 0; display: flex; align-items: center; gap: 10px } legend { float: left; font: 15px ui-monospace, Menlo, monospace; padding: 0 }
+.seg { display: inline-flex; border: 1px solid var(--hair); border-radius: 8px; overflow: hidden } .seg label { min-height: 42px; display: flex; align-items: center; padding: 0 14px; background: var(--panel); cursor: pointer; font: 15px ui-monospace, Menlo, monospace } .seg input { position: absolute; opacity: 0; min-height: 0 } .seg label:has(:checked) { background: var(--ink); color: var(--bg) } .seg label:has(:focus-visible) { outline: 3px solid var(--hot) }
+.scale { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair) }
+.readout { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 28px; margin-bottom: 10px }
+#time { font-size: clamp(30px, 6vw, 52px); line-height: 1; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; min-width: 6.2ch }
+#verdict { display: flex; flex-wrap: wrap; gap: 4px 22px; align-items: baseline } #verdict b { font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; font-weight: 620 } #verdict .bad b, #verdict .bad { color: var(--hot) } #verdict span { color: var(--soft) } #verdict p { flex-basis: 100%; margin: 0 }
+canvas { display: block; width: 100%; touch-action: pan-y; cursor: crosshair; min-height: 150px }
+.moments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px } .moments span { display: contents }
+#note { margin: 10px 0 0; min-height: 1.5em } #note code { font: 14px ui-monospace, Menlo, monospace; overflow-wrap: anywhere }
+.break { margin-top: 18px; padding-block: 16px; border-block: 1px solid var(--hair) }
+#buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px }
+#sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 28px }
+.slide { display: grid; grid-template-columns: 1fr auto; align-items: baseline } .slide output { font-variant-numeric: tabular-nums; color: var(--soft) } .slide.on output { color: var(--hot); font-weight: 600 }
+input[type="range"] { grid-column: 1 / -1; width: 100%; padding: 0; border: 0; background: none; accent-color: var(--hot); min-height: 36px }
+.work { display: grid; gap: 18px; margin-top: 18px }
+.tabs { display: flex; gap: 4px; overflow-x: auto } .tabs button { flex: none; border: 0; background: none; border-radius: 0; padding: 0 12px; color: var(--soft); border-bottom: 3px solid transparent } .tabs button[aria-selected="true"] { color: var(--ink); border-color: var(--ink) }
+.term, .tele { display: flex; flex-direction: column; height: 400px } .tele > div:not(.tabs) { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-radius: 8px; padding: 10px; overflow: auto }
+#screen { flex: 1; min-height: 0; margin: 0; overflow: auto; background: var(--screen); color: #eceef0; border-radius: 8px; padding: 12px; font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere } #screen .cut { color: #ff8a55 } #screen i { background: #eceef0; color: #17181b; font-style: normal }
+#line { display: flex; gap: 8px; margin-top: 8px } #command { flex: 1; font-family: ui-monospace, Menlo, monospace }
+.filter { display: flex; gap: 8px; margin-bottom: 8px } #find { flex: 1; width: 100% }
+#trace { overflow: hidden !important } #rows { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; font: 13px/1.55 ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums }
+#rows li { display: grid; grid-template-columns: 6.6em minmax(0, 1fr); gap: 10px; padding: 1px 4px; border-radius: 4px; cursor: pointer; white-space: nowrap } #rows li:hover, #rows li:focus, #rows li.at { background: var(--bg) } #rows time { color: var(--soft); text-align: right } #rows span { overflow: hidden; text-overflow: ellipsis } #rows li.at span { white-space: normal; overflow-wrap: anywhere } #rows .bad span { color: var(--hot) } #rows .skip { cursor: default; color: var(--soft) }
+#flame { flex: 1; font: 13px/20px ui-monospace, Menlo, monospace } #flame .r { position: relative; height: 22px } #flame button { position: absolute; inset-block: 0 1px; min-height: 0; padding: 0 4px; border: 0; border-radius: 3px; overflow: hidden; white-space: nowrap; text-align: left; font: inherit; color: #1b0f08 } #about-profile, #risk p { color: var(--soft); font-size: 15px }
+#files { list-style: none; margin: 0; padding: 0 } #files li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--hair) } #files code { overflow-wrap: anywhere } #files b { font-variant-numeric: tabular-nums; color: var(--hot) }
+footer { margin-top: 26px; color: var(--soft); font-size: 15px } footer a { color: inherit } summary { cursor: pointer; min-height: 44px; display: list-item; line-height: 44px } footer pre { max-height: 60vh; overflow: auto; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap }
+.transport { position: fixed; inset: auto 0 0; z-index: 2; display: flex; gap: 8px; align-items: center; padding-block: 10px max(10px, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--hair) } #power { margin-left: auto } #play { min-width: 84px }
+dialog { border: 1px solid var(--hair); border-radius: 12px; background: var(--bg); color: var(--ink); width: min(560px, calc(100vw - 24px)); padding: 20px } dialog::backdrop { background: #0008 } textarea { width: 100%; border: 1px solid var(--hair); border-radius: 8px; background: var(--panel); padding: 10px; font: 14px ui-monospace, Menlo, monospace; overflow-wrap: anywhere }
+@media (min-width: 900px) { .work { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) } .term, .tele { height: 480px } #rows li { grid-template-columns: 7.5em minmax(0, 1fr) } }
+@media (max-width: 560px) { .transport { gap: 6px } .transport .pick span { display: none } .transport button { padding: 0 10px } .transport select { max-width: 25vw } #play { min-width: 68px } #on { display: none } header .pick span { display: none } }
+@media (prefers-reduced-motion: no-preference) { button { transition: border-color .12s } }

@@ -1,0 +1,1 @@
+{ "extends": "../machine/tsconfig.json", "compilerOptions": { "lib": ["es2024", "esnext.disposable", "dom", "dom.iterable"], "noUnusedLocals": true, "customConditions": ["node"], "paths": { "rekernel": ["../library/src/browser.ts"], "rekernel/node": ["../library/src/node.ts"] } }, "include": ["src", "test", "tools"] }
