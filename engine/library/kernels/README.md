@@ -34,14 +34,14 @@ REKERNEL_KERNEL=path/to/rekernel-kernel.wasm kernels/linux/build.sh   out/linux 
 
 - These four throw `Unsupported` before anything runs. `kernel.lacks` and `kernel.differs` have the details.
 - Without frame pointers a profile leaves out callers and doesn't say so. Build C with `-fno-omit-frame-pointer`.
-- FreeBSD's UFS never asks the disk to flush, not even for `fsync()`. So a power cut can lose any write that is still in the disk's cache, and `unflushed()` counts them all. `powerCut(name, { mode: "keep" })` is a disk without a cache.
+- FreeBSD's UFS never asks the disk to flush, not even for `fsync()`. So a power cut can lose any write that is still in the disk's cache, and `unflushed()` counts them all. `powerCut(name, { mode: "keep" })` is a disk without a cache. The power cuts on [the FreeBSD page](../../multi-os/freebsd/README.md) are on such a disk, so their results differ.
 - A machine is up after about 83 ms (Linux) or 204 ms (FreeBSD) of virtual time, not 2.2. Wait for an event, not for a time.
 - On FreeBSD `/tmp` takes at most half of the memory. End a machine with `halt -lqpn`: a plain `halt` waits for a key.
 
 ## What stays open
 
-- **Hostile guests:** one machine can take more of your computer than its `memory`: as much again for disk writes under way, twice the size of its disks, and 64 MB of network frames. With a long network delay the frames can be more: another 64 bytes for each nanosecond of it. Set a limit of your own for the process.
-- **Snapshots from others:** don't load them. A changed one can write over the simulated computer's memory, not your process's.
-- **Tested on one x86-64 computer in Node,** with 20 seeds for each kernel. One CPU in each machine.
+- A hostile guest can take more of your computer than its `memory`: as much again for disk writes under way, twice the size of its disks, and 64 MB of network frames. With a long network delay the frames can be more: another 64 bytes for each nanosecond of it. Set a limit of your own for the process.
+- Don't load snapshots from others. A changed one can write over the simulated computer's memory, not your process's.
+- Tested on one x86-64 computer in Node, with 20 seeds for each kernel. One CPU in each machine.
 
 [What was tested](CLAIMS.md). [How to change it, or add a system](DEVELOPING.md).

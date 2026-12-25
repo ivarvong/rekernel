@@ -43,6 +43,7 @@ const DIFFERS: Record<string, string> = {
 	"watch.profile": "Callers are found by frame pointers, or by Go's own table. A function that was compiled without a frame pointer is left out of the stack, or ends it",
 	"memory": "This kernel needs more of it, so the default and the least are higher",
 	"network": "A machine's card sends 64 bytes a nanosecond, keeps 64 MiB that wait for that, and drops what comes on top. No kernel gets there by itself. Frames under 14 or over 65,549 bytes are dropped, too. There is no event for either",
+	"reseed": "The kernel's random numbers are new after it, too. On rekernel's own kernel /dev/urandom keeps its state",
 	"snapshot": "It takes no time and stops no program, so it is never refused",
 	"digests": "`icount` counts all instructions, the kernel's too, and each is a nanosecond. So a kernel's work takes virtual time, and a machine needs longer to start",
 };

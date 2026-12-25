@@ -129,7 +129,7 @@ describe("machines", { concurrency: 4 }, () => {
 		await assert.rejects(boot({ machines: { m: { files: { "/data/x": "" }, disk: true } } }), /\/data is the disk/);
 		await assert.rejects(boot({ machines: { "no_good": {} } }), /host name/);
 		await assert.rejects(boot({ machines: {} }), /at least one/);
-		await assert.rejects(boot({ machines: { m: { memory: 40, files: { "/x": new Uint8Array(3e7) } } } }), /too little|from 64 to/);
+		await assert.rejects(boot({ machines: { m: { memory: 40, files: { "/x": new Uint8Array(3e7) } } } }), /too little|from (64|96) to/);
 		await assert.rejects(boot({ machines: { m: { disk: true, faults: { disk: { error: 3 } } } } }), /probability/);
 		await assert.rejects(boot({ machines: { m: {}, n: {} }, network: { latency: "5 ms" as "5ms" } }), /not a time/);
 	});

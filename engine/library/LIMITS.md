@@ -51,4 +51,4 @@ A run that passes says something about what was tried and seen, and nothing abou
 - The browser version hasn't been opened in a browser. Its code runs in our tests with only what browsers offer, on the engine of Chrome.
 - It hasn't run on Cloudflare's network.
 - Load only snapshots that you made. The hash in one shows damage, not a change on purpose. On unmodified kernels, a changed one can write anywhere in the memory of its simulated computer. It can't reach the memory of your process.
-- A machine can use all of its memory and your CPU, and `exec` runs what you give it. The guest can only call the functions that the kernel imports, but this hasn't been reviewed as a sandbox for hostile code.
+- A machine can use all of its memory and your CPU. With a long network delay, its frames on their way can fill your memory, too. `exec` runs what you give it. The guest can only call the functions that the kernel imports, but this hasn't been reviewed as a sandbox for hostile code.
