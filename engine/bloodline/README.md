@@ -2,9 +2,7 @@
 
 Bloodline shows what a running [Blood](https://github.com/anomalyco/blood) program does: its calls, where its instructions go, and who holds its memory. The program runs unchanged in [rekernel](../library/README.md). You can attach at any moment, and the run stays the same to the last byte.
 
-Blood's own `blood profile` starts the program itself (0.0.22). Use Bloodline to look into one that already runs, or at one moment of it.
-
-It only works in rekernel, not on a Blood program on your computer or a server. It counts instructions, not time.
+It only works in rekernel, not on a Blood program on your computer or a server. It counts instructions, not time. To profile a program from its start, Blood has its own `blood profile`.
 
 ## Try it
 
