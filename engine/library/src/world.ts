@@ -6,7 +6,7 @@
 import { type Digest, type Image, type PowerMode, SNAPSHOT, SnapshotRefused } from "../../machine/src/machine.ts";
 import { type Paged, idOf } from "../../machine/src/disk.ts";
 import { type LinkFaults, World as Core, type WorldSnapshot } from "../../machine/src/world.ts";
-import type { NodeSpec } from "../../machine/src/member.ts";
+import type { Machine, NodeSpec } from "../../machine/src/member.ts";
 import { decodeWorld, encodeWorld, pack, unpack } from "../../machine/src/codec.ts";
 import { Hash64, Prng, type PrngState, canon, contentId, copyOf } from "../../machine/src/util.ts";
 import { type Known, Observer, type Place, type ProcessEvent } from "../../trace/src/observer.ts";
@@ -422,7 +422,7 @@ export class World {
 	/** Properties that are broken, in the order it happened. Each is reported once. A branch starts with those of its original. */
 	readonly violations: Violation[] = [];
 	#b: Built;
-	#core!: Core;
+	#core!: Core<Machine>;
 	#watch: Watch;
 	#sides: Side[];
 	#observers: (Observer | WholeObserver)[] = [];

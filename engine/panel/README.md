@@ -25,7 +25,7 @@ node tools/build.ts out out/programs           # needs the kernel: ../trace/KERN
 This makes the same page twice:
 
 - `out/page/`, a folder for any static server: `python3 -m http.server -d out/page`
-- `out/rekernel-panel.html`, one file of 13.6 MB that opens from a disk
+- `out/rekernel-panel.html`, one file of 13.7 MB that opens from a disk
 
 The browser needs JSPI, which lets WebAssembly wait: Chrome or Edge 137, Firefox 153, Safari 27, or later.
 

@@ -10,8 +10,8 @@
 //
 // A machine can be anywhere (member.ts): in this isolate, or in a Durable Object or thread of its own. The machines of a window can
 // then run at the same time, and the result is the same.
-import { type Digest, type Exit, type PowerMode, SNAPSHOT, SnapshotRefused } from "./machine.ts";
-import { type Crash, type Inbound, LocalMember, type Member, type MemberSnapshot, type NodeSpec, type Report, type Start } from "./member.ts";
+import { type Digest, type Exit, type Machine as Patched, type PowerMode, SNAPSHOT, SnapshotRefused } from "./machine.ts";
+import { type Crash, type Inbound, LocalMember, type Machine, type Member, type MemberSnapshot, type NodeSpec, type Report, type Start } from "./member.ts";
 import { Hash64, Prng, type PrngState, canon, copyOf, forkSeed, hashBytes } from "./util.ts";
 
 export interface LinkFaults {
@@ -77,7 +77,8 @@ export interface Flying { to: string; bytes: Uint8Array; at: number }
 /** What the world knows of a machine between windows. */
 export interface NodeState { console: string; vtime: number; next: number; exit: Exit | null }
 
-export class World {
+/** `M`: which kind of machines it has. This folder's own scripts and tests only make the patched one. The library makes both, and says so. */
+export class World<M extends Machine = Patched> {
 	readonly opts: WorldOptions;
 	readonly members = new Map<string, Member>();
 	readonly state = new Map<string, NodeState>();
@@ -160,8 +161,8 @@ export class World {
 	/** The last moment before `t` at which the world could have stopped. */
 	before = 0;
 	/** The machines in this isolate. */
-	get nodes(): Map<string, LocalMember["machine"]> {
-		return new Map([...this.members].flatMap(([k, m]) => (m instanceof LocalMember ? [[k, m.machine] as const] : [])));
+	get nodes(): Map<string, M> {
+		return new Map([...this.members].flatMap(([k, m]) => (m instanceof LocalMember ? [[k, m.machine as M] as const] : [])));
 	}
 
 	/** Cut every link between two groups (both ways), or only frames from `a` to `b`: those handed over from now on, not those in flight. */
@@ -199,7 +200,7 @@ export class World {
 			// `from`, and not `next`: a frame that was sent while the machines parked can be due before all of them stand.
 			await this.#window(this.opts.alone ? o.until : from + this.#lookahead);
 			this.before = this.opts.alone ? this.nodes.get(this.#names[0]!)!.before : from;
-			if (o.stop?.(this)) return "stop";
+			if (o.stop?.(this as unknown as World)) return "stop";
 			if ([...this.state.values()].every((s) => s.exit)) return "exit";
 		}
 		return "time";
