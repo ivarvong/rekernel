@@ -1,0 +1,316 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ivar Vong <183226+ivarvong@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 22:17:54 +0000
+Subject: [PATCH] a64: ops for the vector instructions of byte loops, without a
+ JIT
+
+Without a JIT, every AdvSIMD instruction ran through the reference
+interpreter, which decodes the word again each time. A checksum loop in
+Node spends a tenth of its instructions there and a quarter of its time.
+
+ops.vec makes ops for the logical ones, ADD and SUB, UADDLP and UADALP,
+MOVI, UMOV and FMOV. A CPU with a JIT keeps the generic op, which the JIT
+translates from the raw word.
+
+zlibwasm's checksums.test.js: 27% faster (95%: 22 to 29, with the two
+patches after this one). Its short tests: no difference beyond the noise.
+---
+ src/a64/jit/emit.zig   |  7 ++--
+ src/a64/opexec.zig     | 47 +++++++++++++++++++++++++
+ src/a64/ops.zig        | 80 ++++++++++++++++++++++++++++++++++++++++++
+ src/a64/tier.zig       |  2 ++
+ src/a64/tier_tests.zig | 53 +++++++++++++++++++++++++++-
+ 5 files changed, 185 insertions(+), 4 deletions(-)
+
+diff --git a/src/a64/jit/emit.zig b/src/a64/jit/emit.zig
+index bac6d2d..3904666 100644
+--- a/src/a64/jit/emit.zig
++++ b/src/a64/jit/emit.zig
+@@ -122,7 +122,8 @@ pub const EmitExt = struct {
+ 
+ pub const Family = enum { alu, bits, mem, branch, none };
+ 
+-/// The family that owns op kind h (`none`: generic, never translated).
++/// The family that owns op kind h (`none`: generic, never translated, and
++/// the kinds that only a CPU without a JIT decodes, ops.vec).
+ pub fn family(h: H) Family {
+     return owner[@intFromEnum(h)];
+ }
+@@ -139,7 +140,7 @@ const owner: [@typeInfo(H).@"enum".fields.len]Family = blk: {
+         }
+     }
+     for (@typeInfo(H).@"enum".fields, 0..) |f, i| {
+-        if (!seen[i] and !std.mem.eql(u8, f.name, "generic")) @compileError("op kind without a JIT family: " ++ f.name);
++        if (!seen[i] and !std.mem.eql(u8, f.name, "generic") and !@import("../ops.zig").isVec(@enumFromInt(f.value))) @compileError("op kind without a JIT family: " ++ f.name);
+     }
+     break :blk t;
+ };
+@@ -427,7 +428,7 @@ test {
+ test "a64 jit: every op kind has one family" {
+     inline for (@typeInfo(H).@"enum".fields) |f| {
+         const h: H = @enumFromInt(f.value);
+-        try std.testing.expect((family(h) == .none) == (h == .generic));
++        try std.testing.expect((family(h) == .none) == (h == .generic or @import("../ops.zig").isVec(h)));
+     }
+ }
+ 
+diff --git a/src/a64/opexec.zig b/src/a64/opexec.zig
+index 7d149c9..3595d7f 100644
+--- a/src/a64/opexec.zig
++++ b/src/a64/opexec.zig
+@@ -268,6 +268,31 @@ noinline fn rev1(x: [*]u64, w: u64) void {
+     };
+ }
+ 
++/// One 64-bit half of a vector op: `d`, `n`, `m` and `e` are the halves in
++/// slots a, b, c and e.
++inline fn vecHalf(comptime h: H, w: u64, imm: u64, d: u64, n: u64, m: u64, e: u64) u64 {
++    const f = fld(w, 4);
++    return switch (h) {
++        .logic_v => blk: {
++            const b = m ^ all(f >> 2);
++            break :blk ((n & b) & all(f & 1)) | ((n ^ b) & all((f >> 1) & 1));
++        },
++        .sel_v => m ^ ((m ^ n) & (e ^ all(f))),
++        // a - b = ~(~a + b) in every lane.
++        .add_v => addLanes(n ^ all(f), m, imm) ^ all(f),
++        .addlp_v => blk: {
++            const s: u6 = @truncate(f);
++            const top = (imm << s) & ~((imm << s) >> 1); // of the wide lanes
++            break :blk addLanes((n & imm) +% ((n >> s) & imm), d & all(fld(w, 5)), top);
++        },
++        else => comptime unreachable,
++    };
++}
++/// Lane-wise a + b; `top` has the top bit of every lane.
++inline fn addLanes(a: u64, b: u64, top: u64) u64 {
++    return ((a & ~top) +% (b & ~top)) ^ ((a ^ b) & top);
++}
++
+ /// Execute op `o` (kind `h`, comptime; `w` its first 8 bytes). `end_pc`: the
+ /// block's fall-through.
+ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu, end_pc: u64) Next {
+@@ -589,6 +614,28 @@ pub inline fn doOp(comptime h: H, w: u64, o: [*]const Op, x: [*]u64, cpu: *Cpu,
+             if (h == .stp_q_w) b.* = base +% imm;
+             return stored(r);
+         },
++        .logic_v, .sel_v, .add_v, .addlp_v => {
++            const d: [*]u64 = @ptrCast(slot(x, w, 1));
++            const n: [*]const u64 = @ptrCast(slot(x, w, 2));
++            const m: [*]const u64 = @ptrCast(slot(x, w, 3));
++            const lo = vecHalf(h, w, imm, d[0], n[0], m[0], @as([*]const u64, @ptrCast(slot(x, w, 5)))[0]);
++            const hi = vecHalf(h, w, imm, d[1], n[1], m[1], @as([*]const u64, @ptrCast(slot(x, w, 5)))[1]);
++            d[0] = lo;
++            d[1] = hi & all(fld(w, 6));
++            return .cont;
++        },
++        .movi_v => {
++            const d: [*]u64 = @ptrCast(slot(x, w, 1));
++            d[0] = imm;
++            d[1] = imm & all(fld(w, 6));
++            return .cont;
++        },
++        .mov_v => {
++            const d: [*]u64 = @ptrCast(slot(x, w, 1));
++            d[0] = slot(x, w, 2).* & imm;
++            d[1] = 0;
++            return .cont;
++        },
+         .bcond_x, .cbz_x, .tbz_x, .bcond, .cbz, .tbz => {
+             const taken = switch (h) {
+                 .bcond, .bcond_x => condTaken(x, w >> 32),
+diff --git a/src/a64/ops.zig b/src/a64/ops.zig
+index 51f47d7..0dc54b1 100644
+--- a/src/a64/ops.zig
++++ b/src/a64/ops.zig
+@@ -181,6 +181,22 @@ pub const H = enum(u8) {
+     ldp_q_w,
+     stp_q,
+     stp_q_w,
++    // ---- AdvSIMD, only where no JIT can run (`vec`) ----
++    // Slots are V slots; each 64-bit half h is computed alone. f = Q: 0 zeroes
++    // the upper half.
++    /// AND, BIC, ORR, ORN, EOR: logic_r's formula, m = c ^ inv; d: bit 0 m1,
++    /// bit 1 m2, bit 2 inv
++    logic_v,
++    /// BSL, BIT, BIF: a = c ^ ((c ^ b) & (e ^ inv)), e = V slot, d = inv
++    sel_v,
++    /// ADD, SUB (d = 1) by lanes: imm = the top bit of every lane
++    add_v,
++    /// UADDLP, UADALP (e = 1): lanes of d bits, imm = the low lane of every pair
++    addlp_v,
++    /// both halves = imm (MOVI, MVNI, FMOV immediate)
++    movi_v,
++    /// a = b & imm, the upper half zero (FMOV to and between S and D registers)
++    mov_v,
+     // ---- branches ----
+     /// side exits (superblocks): taken -> leave the block at imm, else go on
+     bcond_x,
+@@ -262,6 +278,70 @@ pub fn condMask(cond: u4) u16 {
+     return m;
+ }
+ 
++/// The dedicated kinds of the AdvSIMD instructions that byte and checksum
++/// loops are made of, for an op that `decode` left `generic`, or null. Only
++/// for a CPU without a JIT (tier.zig): the JIT translates these from the raw
++/// word of their `generic` op.
++pub fn vec(inst: u32) ?Op {
++    if (inst & 0x0e00_0000 != 0x0e00_0000) return null; // not FP or AdvSIMD
++    const q = bit(inst, 30);
++    const u = bit(inst, 29);
++    const size: u2 = @intCast(bits(inst, 23, 22));
++    const rd = c.rd(inst);
++    const d = vs(rd);
++    const n = vs(c.rn(inst));
++    const m = vs(c.rm(inst));
++    const f: u8 = @intFromBool(q);
++    const all: u64 = std.math.maxInt(u64);
++    const o: Decoded = if (inst & 0x9f20_fc00 == 0x0e20_1c00) switch ((bits(inst, 29, 29) << 2) | size) { // logical
++        0 => mk(.logic_v, d, n, m, 1, 0, f, 0, 0),
++        1 => mk(.logic_v, d, n, m, 1 | 4, 0, f, 0, 0),
++        2 => mk(.logic_v, d, n, m, 3, 0, f, 0, 0),
++        3 => mk(.logic_v, d, n, m, 3 | 4, 0, f, 0, 0),
++        4 => mk(.logic_v, d, n, m, 2, 0, f, 0, 0),
++        5 => mk(.sel_v, d, n, m, 0, d, f, 0, 0),
++        6 => mk(.sel_v, d, n, d, 0, m, f, 0, 0),
++        else => mk(.sel_v, d, n, d, 1, m, f, 0, 0),
++    } else if (inst & 0x9f20_fc00 == 0x0e20_8400) blk: { // ADD, SUB (vector)
++        if (size == 3 and !q) return null;
++        break :blk mk(.add_v, d, n, m, @intFromBool(u), 0, f, 0, c.replicate(@as(u64, 1) << @intCast((@as(u32, 8) << size) - 1), @as(u7, 8) << size));
++    } else if (inst & 0xbf3f_bc00 == 0x2e20_2800) blk: { // UADDLP, UADALP
++        if (size == 3) return null;
++        const w = @as(u7, 8) << size;
++        break :blk mk(.addlp_v, d, n, 0, w, @intCast(bits(inst, 14, 14)), f, 0, c.replicate(all >> @intCast(64 - w), 2 * w));
++    } else if (inst & 0x9ff8_0c00 == 0x0f00_0400) blk: { // modified immediate
++        const cmode: u4 = @intCast(bits(inst, 15, 12));
++        if (cmode & 1 == 1 and cmode < 12) return null; // ORR, BIC
++        const v = @import("simd_move.zig").expandImm(u, cmode, @intCast((bits(inst, 18, 16) << 5) | bits(inst, 9, 5)), q) orelse return null;
++        break :blk mk(.movi_v, d, 0, 0, 0, 0, f, 0, if (u and cmode < 14) ~v else v);
++    } else if (inst & 0xbfe0_fc00 == 0x0e00_3c00) blk: { // UMOV
++        const imm5 = bits(inst, 20, 16);
++        if (imm5 & 15 == 0) return null;
++        const z: u5 = @intCast(@ctz(imm5));
++        if (q != (z == 3)) return null;
++        if (rd == 31) break :blk nop();
++        const at = (imm5 >> (z + 1)) << (z + 3); // the element's first bit
++        const w = @as(u32, 8) << z;
++        break :blk mk(.ubfm, xz(rd), n + @as(u8, @intCast(at >> 6)), 0, @intCast(64 - (at & 63) - w), @intCast(64 - w), 0, 0, 0);
++    } else switch (inst & 0xffff_fc00) { // FMOV
++        0x1e60_4000 => mk(.mov_v, d, n, 0, 0, 0, 0, 0, all),
++        0x1e20_4000 => mk(.mov_v, d, n, 0, 0, 0, 0, 0, 0xffff_ffff),
++        0x9e67_0000 => mk(.mov_v, d, xz(c.rn(inst)), 0, 0, 0, 0, 0, all),
++        0x1e27_0000 => mk(.mov_v, d, xz(c.rn(inst)), 0, 0, 0, 0, 0, 0xffff_ffff),
++        0x9e66_0000 => if (rd == 31) nop() else mov(xz(rd), n, all),
++        0x1e26_0000 => if (rd == 31) nop() else mov(xz(rd), n, 0xffff_ffff),
++        else => return null,
++    };
++    return o.op;
++}
++/// The kinds that only `vec` makes: the JIT has no translation of them.
++pub inline fn isVec(h: H) bool {
++    return switch (h) {
++        .logic_v, .sel_v, .add_v, .addlp_v, .movi_v, .mov_v => true,
++        else => false,
++    };
++}
++
+ // ---- helpers -------------------------------------------------------------------
+ 
+ inline fn bits(inst: u32, comptime hi: u5, comptime lo: u5) u32 {
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index 2258bde..a32f9e3 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -76,9 +76,11 @@ pub const Blocks = struct {
+         var cur = pc;
+         var end = false;
+         var mask: u64 = 0;
++        const no_jit = !jc.enabled or cpu.priv.jit.threshold == jc.never;
+         while (n < max_block) {
+             const inst = Cpu.hostRead(u32, page + (cur & page_mask));
+             var d = ops.decode(inst, cur);
++            if (d.op.h == .generic and no_jit) d.op = ops.vec(inst) orelse d.op;
+             raw[n] = inst;
+             mask |= @as(u64, 1) << @intCast((cur & page_mask) >> 6);
+             const next = cur +% 4;
+diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
+index a784867..eb80a88 100644
+--- a/src/a64/tier_tests.zig
++++ b/src/a64/tier_tests.zig
+@@ -14,6 +14,8 @@ const options = @import("kwemu_options");
+ const c = @import("common.zig");
+ const ops = @import("ops.zig");
+ const tier = @import("tier.zig");
++const decode = @import("decode.zig");
++const opexec = @import("opexec.zig");
+ const kwemu = @import("../emu/kwemu.zig");
+ const jc = @import("../emu/jitcore.zig");
+ const jit_tests = @import("jit/tests.zig");
+@@ -590,7 +592,8 @@ fn gen(r: std.Random, out: []u32, i: usize) usize {
+             1 => 0x0000_0000 | r.uintLessThan(u32, 65536), // udf
+             else => r.int(u32),
+         },
+-        84...87 => w = switch (r.uintLessThan(u32, 8)) { // FP and AdvSIMD
++        84...87 => w = switch (r.uintLessThan(u32, 9)) { // FP and AdvSIMD
++            8 => genVec(r),
+             0 => 0x1e60_2800 | (r.uintLessThan(u32, 32) << 16) | (r.uintLessThan(u32, 32) << 5) | r.uintLessThan(u32, 32), // fadd d
+             1 => 0x9e67_0000 | (rn << 5) | r.uintLessThan(u32, 32), // fmov d, x
+             2 => 0x6f00_e400 | r.uintLessThan(u32, 32), // movi v.2d, #0
+@@ -633,6 +636,54 @@ fn gen(r: std.Random, out: []u32, i: usize) usize {
+     return 1;
+ }
+ 
++/// A random word of a class that `ops.vec` has kinds for, neighbours included.
++fn genVec(r: std.Random) u32 {
++    const regs3 = r.int(u32) & 0x001f_03ff;
++    const q_u = r.int(u32) & 0x6000_0000;
++    const size = r.int(u32) & 0x00c0_0000;
++    return switch (r.uintLessThan(u32, 6)) {
++        0 => 0x0e20_1c00 | q_u | size | regs3, // logical
++        1 => 0x0e20_8400 | q_u | size | regs3, // ADD, SUB
++        2 => 0x0e20_2800 | q_u | size | (r.int(u32) & 0x4000) | (regs3 & 0x3ff), // [SU]ADDLP, [SU]ADALP
++        3 => 0x0f00_0400 | q_u | (r.int(u32) & 0x0007_f3ff), // modified immediate
++        4 => 0x0e00_3c00 | (q_u & 0x4000_0000) | regs3, // UMOV
++        else => ([_]u32{ 0x1e60_4000, 0x1e20_4000, 0x9e67_0000, 0x1e27_0000, 0x9e66_0000, 0x1e26_0000 })[r.uintLessThan(usize, 6)] | (regs3 & 0x3ff), // FMOV
++    };
++}
++
++test "a64 tier: every op that ops.vec makes does what the reference does" {
++    var m = try Machine.init(t.allocator);
++    defer m.deinit();
++    var rng = Rng.init(7);
++    const r = rng.random();
++    const edges = [_]u64{ 0, std.math.maxInt(u64), 0x8080_8080_8080_8080, 0x7fff_7fff_7fff_7fff, 0x8000_0000_8000_0000, 0x0001_0001_0001_0001, 0x7fff_ffff_ffff_ffff };
++    const s: c.St = .{ .r = &m.regs, .h = &m.cpu.priv.hart, .m = m.cpu };
++    var made: usize = 0;
++    for (0..400_000) |_| {
++        const w = genVec(r);
++        const x: [*]u64 = @ptrCast(&m.regs.x);
++        for (0..31) |k| x[k] = r.int(u64);
++        for (x[ops.v0_slot..][0..64]) |*v| v.* = if (r.uintLessThan(u32, 3) == 0) edges[r.uintLessThan(usize, edges.len)] else r.int(u64);
++        x[ops.zr] = 0;
++        const o = ops.vec(w) orelse continue;
++        made += 1;
++        const before = m.regs;
++        try t.expectEqual(c.Exit.next, try decode.exec(s, w));
++        const want = m.regs;
++        m.regs = before;
++        const prog = [2]ops.Op{ o, .{ .h = .goto, .imm = want.pc } };
++        var e: opexec.Exit = undefined;
++        opexec.runOps(false, &e, &prog, x, m.cpu, 0, 4, 1, 0, undefined);
++        if (!std.mem.eql(u8, std.mem.asBytes(&want), std.mem.asBytes(&m.regs))) {
++            std.debug.print("ops.vec: 0x{x:0>8} ({s}) differs: {any}\n", .{ w, @tagName(o.h), o });
++            const a: [*]const u64 = @ptrCast(&want.x);
++            for (0..100) |k| if (a[k] != x[k]) std.debug.print("  slot {d}: want 0x{x}, got 0x{x}\n", .{ k, a[k], x[k] });
++            return error.TestUnexpectedResult;
++        }
++    }
++    try t.expect(made > 200_000);
++}
++
+ const Fz = struct {
+     m: [2]Machine,
+     lazy_pa: [2]u64 = .{ 0, 0 },
+-- 
+2.43.0
+

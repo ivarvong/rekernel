@@ -262,6 +262,16 @@ Each patch says why it exists in its own text. In short:
 
 Numbers 6 and 7 are short. If you want to change something yourself, they show where to start.
 
+**For the next kernel** ([`patches/next/`](patches/next/)). These three make the emulator faster where there is no just-in-time compiler, as on Cloudflare. The released kernel doesn't have them yet, so `kernel/build.sh` leaves them out. `NEXT=1 kernel/build.sh` in a new folder takes them in, and then says that the sum differs. The one to expect starts with `16bccea1`.
+
+| | What | Gain |
+|---|---|---|
+| 5 | fast paths for the vector instructions that loops over bytes use | 27% less time for a test of checksums in Node, 15% for Perl's regular expressions |
+| 6 | unkernel's own faster decoder, from a later version | 5% less time to start Node |
+| 7 | more room for decoded instructions | 3% less time for a short Node test |
+
+With a new kernel, a seed leads to another run than before, since Linux mixes its own build number into its random numbers.
+
 ## Making another project's program again
 
 It would be easier to take busybox from Alpine Linux, but Alpine's servers keep only the newest build of each package, and this one is gone. So we make the same program from Alpine's recipes. Alpine compiled it on arm64, and this does it on x86-64 with a cross compiler. Four things took longest, and they come up with every distribution's program:

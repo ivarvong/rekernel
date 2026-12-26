@@ -39,6 +39,7 @@ say "3. source trees"; U="$W/unkernel" L="$W/unkernel/vendor/src/linux-wasm-kern
 if [ ! -f "$W/.trees" ]; then
 	rm -rf "$U"; git clone -q "file://$W/unkernel.git" "$U"
 	as -C "$U" am -q "$here"/patches/unkernel/*.patch
+	[ -z "${NEXT:-}" ] || as -C "$U" am -q "$here"/patches/next/*.patch # README.md, "For the next kernel"
 	git clone -q "file://$W/linux.git" "$L"
 	as -C "$L" am -q $(sed "s|^|$U/kernel/patches/linux/|" "$U/kernel/patches/linux/series")
 	as -C "$L" am -q "$here"/patches/linux/*.patch
