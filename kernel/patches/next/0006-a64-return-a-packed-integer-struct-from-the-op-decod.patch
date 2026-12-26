@@ -1,0 +1,225 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pooya Parsa <pooya@pi0.io>
+Date: Sat, 26 Dec 2026 22:23:03 +0000
+Subject: [PATCH] a64: return a packed integer struct from the op decoder
+
+From unkernel (329c3e2), joined with tel.zig's marks and ops.vec:
+
+A struct holding an Op went through stack temporaries and byte-wise
+copies on each of the decoder's return paths.
+---
+ src/a64/classify.zig   |  2 +-
+ src/a64/ops.zig        | 48 +++++++++++++++++++++++++++---------------
+ src/a64/tel.zig        |  4 ++++
+ src/a64/tier.zig       | 28 ++++++++++++------------
+ src/a64/tier_tests.zig |  2 +-
+ 5 files changed, 52 insertions(+), 32 deletions(-)
+
+diff --git a/src/a64/classify.zig b/src/a64/classify.zig
+index b1dc71c..2d98e83 100644
+--- a/src/a64/classify.zig
++++ b/src/a64/classify.zig
+@@ -53,7 +53,7 @@ pub fn main(init: std.process.Init) !u8 {
+         // would keep the block it decoded from the previous word).
+         const ev = m.runRef(1);
+         const ok = ev != mach.EV_ILLEGAL;
+-        try out.print(gpa, "{x:0>8} {s} {s} {s}\n", .{ w, @tagName(decode.route(w)), if (ok) "ok" else "ILLEGAL", @tagName(ops.decode(w, code_va).op.h) });
++        try out.print(gpa, "{x:0>8} {s} {s} {s}\n", .{ w, @tagName(decode.route(w)), if (ok) "ok" else "ILLEGAL", @tagName(ops.decode(w, code_va).h()) });
+     }
+     try std.Io.File.stdout().writeStreamingAll(io, out.items);
+     return 0;
+diff --git a/src/a64/ops.zig b/src/a64/ops.zig
+index 0dc54b1..6b006fc 100644
+--- a/src/a64/ops.zig
++++ b/src/a64/ops.zig
+@@ -249,7 +249,28 @@ comptime {
+     std.debug.assert(@typeInfo(H).@"enum".fields.len <= 192); // kwemu.max_ops
+ }
+ 
+-pub const Decoded = struct { op: Op, ends: bool = false };
++/// One decoded instruction: the op's first 8 bytes (h, a..g) as one
++/// integer, its imm, and whether it ends a block. A packed struct is an
++/// integer to LLVM, so the decoder's many return paths stay in registers;
++/// a struct holding an `Op` goes through stack temporaries and byte-wise
++/// copies.
++pub const Decoded = packed struct {
++    lo: u64,
++    imm: u64 = 0,
++    ends: bool = false,
++
++    pub inline fn op(d: Decoded) Op {
++        return @bitCast([2]u64{ d.lo, d.imm });
++    }
++    pub inline fn h(d: Decoded) H {
++        return @enumFromInt(@as(u8, @truncate(d.lo)));
++    }
++};
++/// The first 8 bytes of an op (h, a..g) as a little-endian integer.
++pub inline fn opLo(h: H, a: u8, b: u8, cc: u8, d: u8, e: u8, f: u8, g: u8) u64 {
++    return @as(u64, @intFromEnum(h)) | @as(u64, a) << 8 | @as(u64, b) << 16 | @as(u64, cc) << 24 |
++        @as(u64, d) << 32 | @as(u64, e) << 40 | @as(u64, f) << 48 | @as(u64, g) << 56;
++}
+ 
+ /// Whether `h` is a side exit (taken: the block is left).
+ pub inline fn isSide(h: H) bool {
+@@ -282,7 +303,7 @@ pub fn condMask(cond: u4) u16 {
+ /// loops are made of, for an op that `decode` left `generic`, or null. Only
+ /// for a CPU without a JIT (tier.zig): the JIT translates these from the raw
+ /// word of their `generic` op.
+-pub fn vec(inst: u32) ?Op {
++pub fn vec(inst: u32) ?Decoded {
+     if (inst & 0x0e00_0000 != 0x0e00_0000) return null; // not FP or AdvSIMD
+     const q = bit(inst, 30);
+     const u = bit(inst, 29);
+@@ -293,7 +314,7 @@ pub fn vec(inst: u32) ?Op {
+     const m = vs(c.rm(inst));
+     const f: u8 = @intFromBool(q);
+     const all: u64 = std.math.maxInt(u64);
+-    const o: Decoded = if (inst & 0x9f20_fc00 == 0x0e20_1c00) switch ((bits(inst, 29, 29) << 2) | size) { // logical
++    return if (inst & 0x9f20_fc00 == 0x0e20_1c00) switch ((bits(inst, 29, 29) << 2) | size) { // logical
+         0 => mk(.logic_v, d, n, m, 1, 0, f, 0, 0),
+         1 => mk(.logic_v, d, n, m, 1 | 4, 0, f, 0, 0),
+         2 => mk(.logic_v, d, n, m, 3, 0, f, 0, 0),
+@@ -330,9 +351,8 @@ pub fn vec(inst: u32) ?Op {
+         0x1e27_0000 => mk(.mov_v, d, xz(c.rn(inst)), 0, 0, 0, 0, 0, 0xffff_ffff),
+         0x9e66_0000 => if (rd == 31) nop() else mov(xz(rd), n, all),
+         0x1e26_0000 => if (rd == 31) nop() else mov(xz(rd), n, 0xffff_ffff),
+-        else => return null,
++        else => null,
+     };
+-    return o.op;
+ }
+ /// The kinds that only `vec` makes: the JIT has no translation of them.
+ pub inline fn isVec(h: H) bool {
+@@ -366,7 +386,7 @@ inline fn w32(sf: bool) u8 {
+ }
+ 
+ fn mk(h: H, a: u8, b: u8, cc: u8, d: u8, e: u8, f: u8, g: u8, imm: u64) Decoded {
+-    return .{ .op = .{ .h = h, .a = a, .b = b, .c = cc, .d = d, .e = e, .f = f, .g = g, .imm = imm } };
++    return .{ .lo = opLo(h, a, b, cc, d, e, f, g), .imm = imm };
+ }
+ fn ends(d: Decoded) Decoded {
+     var r = d;
+@@ -374,17 +394,10 @@ fn ends(d: Decoded) Decoded {
+     return r;
+ }
+ pub fn generic(inst: u32, pc: u64, end: bool) Decoded {
+-    return .{ .op = .{
+-        .h = .generic,
+-        .d = @truncate(inst),
+-        .e = @truncate(inst >> 8),
+-        .f = @truncate(inst >> 16),
+-        .g = @truncate(inst >> 24),
+-        .imm = pc,
+-    }, .ends = end };
++    return .{ .lo = @as(u64, @intFromEnum(H.generic)) | @as(u64, inst) << 32, .imm = pc, .ends = end };
+ }
+ fn nop() Decoded {
+-    return .{ .op = .{ .h = .nop } };
++    return .{ .lo = @intFromEnum(H.nop) };
+ }
+ fn movi(rd: u8, v: u64) Decoded {
+     return mk(.movi, rd, 0, 0, 0, 0, 0, 0, v);
+@@ -707,8 +720,9 @@ pub fn xzrLoad(inst: u32, pc: u64) ?Op {
+     if (bits(inst, 28, 25) & 0b0101 != 0b0100) return null; // not a load/store
+     if (inst & 0xbe00_0000 == 0x0c00_0000 or inst & 0x3f00_0000 == 0x0800_0000) return null;
+     const d = if (inst & 0x3b00_0000 == 0x1800_0000) literalZ(inst, pc, true) else if (inst & 0x3800_0000 == 0x2800_0000) pairZ(inst, pc, true) else if (inst & 0x3800_0000 == 0x3800_0000) singleZ(inst, pc, true) else return null;
+-    return switch (d.op.h) {
+-        .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w, .ldr8_r, .ldr16_r, .ldr32_r, .ldr64_r, .ldp32, .ldp64, .ldp32_w, .ldp64_w => if (d.op.a == zr or d.op.c == zr and (d.op.h == .ldp32 or d.op.h == .ldp64 or d.op.h == .ldp32_w or d.op.h == .ldp64_w)) d.op else null,
++    const o = d.op();
++    return switch (o.h) {
++        .ldr8_i, .ldr16_i, .ldr32_i, .ldr64_i, .ldr8_w, .ldr16_w, .ldr32_w, .ldr64_w, .ldr8_r, .ldr16_r, .ldr32_r, .ldr64_r, .ldp32, .ldp64, .ldp32_w, .ldp64_w => if (o.a == zr or o.c == zr and (o.h == .ldp32 or o.h == .ldp64 or o.h == .ldp32_w or o.h == .ldp64_w)) o else null,
+         else => null,
+     };
+ }
+diff --git a/src/a64/tel.zig b/src/a64/tel.zig
+index eefd90f..cc64972 100644
+--- a/src/a64/tel.zig
++++ b/src/a64/tel.zig
+@@ -30,6 +30,10 @@ const Cpu = kwemu.Cpu;
+ 
+ /// Op.g of a marked op.
+ pub const mark: u8 = 1;
++/// An op's first 8 bytes with the mark set.
++pub inline fn marked(lo: u64) u64 {
++    return lo | (@as(u64, mark) << 56);
++}
+ 
+ /// struct kw_tel_cs (asm/kwtel.h): the header the kernel owns per task.
+ pub const Cs = extern struct {
+diff --git a/src/a64/tier.zig b/src/a64/tier.zig
+index a32f9e3..9a0508b 100644
+--- a/src/a64/tier.zig
++++ b/src/a64/tier.zig
+@@ -80,7 +80,7 @@ pub const Blocks = struct {
+         while (n < max_block) {
+             const inst = Cpu.hostRead(u32, page + (cur & page_mask));
+             var d = ops.decode(inst, cur);
+-            if (d.op.h == .generic and no_jit) d.op = ops.vec(inst) orelse d.op;
++            if (d.h() == .generic and no_jit) d = ops.vec(inst) orelse d;
+             raw[n] = inst;
+             mask |= @as(u64, 1) << @intCast((cur & page_mask) >> 6);
+             const next = cur +% 4;
+@@ -91,32 +91,34 @@ pub const Blocks = struct {
+             // the block's own start: those end it, so a loop re-enters it
+             // without a lookup (see `run`).
+             if (end and n + 1 < max_block) {
+-                if (ops.sideExit(d.op.h)) |hx| {
+-                    if (d.op.imm != pc) {
+-                        d.op.h = hx;
++                if (ops.sideExit(d.h())) |hx| {
++                    if (d.imm != pc) {
++                        d.lo = (d.lo & ~@as(u64, 0xff)) | @intFromEnum(hx);
+                         end = false;
+                     }
+-                } else if (d.op.h == .b or d.op.h == .bl) {
+-                    const t = d.op.imm;
++                } else if (d.h() == .b or d.h() == .bl) {
++                    const t = d.imm;
+                     if (t & ~page_mask == vpage and t != pc) {
+-                        if (d.op.h == .bl) {
++                        if (d.h() == .bl) {
+                             const link = (next -% vpage); // 4..4096: may be the next page
+-                            d.op = .{ .h = .bl_f, .d = @truncate(link), .e = @truncate(link >> 8), .imm = t };
+-                        } else d.op = .{ .h = .b_f, .imm = t };
++                            d.lo = ops.opLo(.bl_f, 0, 0, 0, @truncate(link), @truncate(link >> 8), 0, 0);
++                        } else d.lo = @intFromEnum(ops.H.b_f);
+                         cur = t;
+                         end = false;
+                     }
+                 }
+             }
+             // Forced telemetry (tel.zig): mark calls and returns.
+-            if (cpu.priv.a64.tel_on != 0) switch (d.op.h) {
+-                .bl, .bl_f, .blr => d.op.g = tel.mark,
++            if (cpu.priv.a64.tel_on != 0) switch (d.h()) {
++                .bl, .bl_f, .blr => d.lo = tel.marked(d.lo),
+                 .br => if (tel.isRet(inst)) {
+-                    d.op.g = tel.mark;
++                    d.lo = tel.marked(d.lo);
+                 },
+                 else => {},
+             };
+-            o[n] = d.op;
++            // Two 8-byte stores (assigning an Op stores it byte by byte).
++            const slot: *[2]u64 = @ptrCast(&o[n]);
++            slot.* = .{ d.lo, d.imm };
+             n += 1;
+             if (end or cur & page_mask == 0 or cur & ~page_mask != vpage) break;
+         }
+diff --git a/src/a64/tier_tests.zig b/src/a64/tier_tests.zig
+index eb80a88..0acd5bd 100644
+--- a/src/a64/tier_tests.zig
++++ b/src/a64/tier_tests.zig
+@@ -665,7 +665,7 @@ test "a64 tier: every op that ops.vec makes does what the reference does" {
+         for (0..31) |k| x[k] = r.int(u64);
+         for (x[ops.v0_slot..][0..64]) |*v| v.* = if (r.uintLessThan(u32, 3) == 0) edges[r.uintLessThan(usize, edges.len)] else r.int(u64);
+         x[ops.zr] = 0;
+-        const o = ops.vec(w) orelse continue;
++        const o = (ops.vec(w) orelse continue).op();
+         made += 1;
+         const before = m.regs;
+         try t.expectEqual(c.Exit.next, try decode.exec(s, w));
+-- 
+2.43.0
+
