@@ -40,7 +40,7 @@ REKERNEL_KERNEL=path/to/rekernel-kernel.wasm kernels/linux/build.sh   out/linux 
 
 ## What stays open
 
-- A hostile guest can take more of your computer than its `memory`: as much again for disk writes under way, twice the size of its disks, and 64 MB of network frames. With a long network delay the frames can be more: another 64 bytes for each nanosecond of it. Set a limit of your own for the process.
+- A hostile guest can take more of your computer than its `memory`: as much again for disk writes under way, twice the size of its disks, and 64 MB of network frames. With a long network delay, or in a world of one machine, the frames can be more: another 64 bytes for each nanosecond that they wait. Set a limit of your own for the process.
 - Don't load snapshots from others. A changed one can write over the simulated computer's memory, not your process's.
 - Tested on one x86-64 computer in Node, with 20 seeds for each kernel. One CPU in each machine.
 

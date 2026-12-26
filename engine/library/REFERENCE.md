@@ -114,7 +114,7 @@ With `watch: { profile: 10_000 }`, **`world.profile()`** answers `{ every, sampl
 |---|---|
 | `world.powerCut(machine, { at, mode })` | now, or at a time to come. To go on without it, or to move it, `rewind()` to the moment at which you called this (keep `world.t`). Memory is lost, and the machine boots again. `mode` says what becomes of writes that weren't flushed: `"torn"` (default: each survives, is lost or is torn, by the seed), `"drop"` or `"keep"` |
 | `world.partition(a, b, { oneWay })`, `world.heal()` | cut the network between machines or groups, and mend it |
-| `world.reseed(seed)` | new luck from here on: interruptions, network, disk, `random()`. `/dev/urandom` keeps its state. What programs have drawn before stays as well |
+| `world.reseed(seed)` | new luck from here on: interruptions, network, disk, `random()`. `/dev/urandom` keeps its state (on [unmodified kernels](https://github.com/ivarvong/rekernel/tree/main/engine/library/kernels) it is new, too). What programs have drawn before stays as well |
 
 ## Rules for system calls
 

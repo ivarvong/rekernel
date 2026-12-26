@@ -123,8 +123,8 @@ export class World<M extends Machine = Patched> {
 		this.members.set(n.name, await (this.opts.place ?? ((j, x, y) => LocalMember.start(j, x, y, this.opts.trace)))(i, n, s));
 		this.state.set(n.name, { console: "", vtime: t, next: t, exit: null });
 	}
-	static async boot(o: WorldOptions): Promise<World> {
-		const w = new World(o);
+	static async boot<M extends Machine = Patched>(o: WorldOptions): Promise<World<M>> {
+		const w = new World<M>(o);
 		for (const i of o.nodes.keys()) await w.#start(i, { seed: o.seed }, 0);
 		return w;
 	}
@@ -132,11 +132,11 @@ export class World<M extends Machine = Patched> {
 	 * Go on from a snapshot, with the snapshot's links and cuts. `link` and `links` replace its settings. With `seed`, every machine and
 	 * link draws from new streams from here on, keyed by the snapshot's seed and time and by this one.
 	 */
-	static async restore(s: WorldSnapshot, o: Omit<WorldOptions, "seed"> & { seed?: string | number }): Promise<World> {
+	static async restore<M extends Machine = Patched>(s: WorldSnapshot, o: Omit<WorldOptions, "seed"> & { seed?: string | number }): Promise<World<M>> {
 		if (s.version !== SNAPSHOT) throw new Error(`snapshot: version ${s.version}, this host takes ${SNAPSHOT}`);
 		const names = o.nodes.map((n) => n.name);
 		if (names.join("\0") !== s.names.join("\0")) throw new Error(`the snapshot is of ${s.names}, in this order; not of ${names}`);
-		const w = new World({ ...o, link: o.link ?? s.link, links: o.links ?? s.links, seed: o.seed === undefined ? s.seed : forkSeed(s.seed, o.seed, s.t) });
+		const w = new World<M>({ ...o, link: o.link ?? s.link, links: o.links ?? s.links, seed: o.seed === undefined ? s.seed : forkSeed(s.seed, o.seed, s.t) });
 		for (const [i, n] of o.nodes.entries()) await w.#start(i, { from: s.nodes[n.name]!, seed: o.seed }, s.at[n.name]!);
 		w.t = s.t;
 		w.frames = s.frames;
@@ -186,8 +186,8 @@ export class World<M extends Machine = Patched> {
 	 *
 	 * If it throws, the host failed (HostFailure) or a callback of the caller's did, and the world stays failed: every later call throws the same.
 	 */
-	run(o: { until: number; stop?: (w: World) => boolean }): Promise<"time" | "stop" | "exit"> { return this.#do(() => this.#run(o)); }
-	async #run(o: { until: number; stop?: (w: World) => boolean }): Promise<"time" | "stop" | "exit"> {
+	run(o: { until: number; stop?: (w: World<M>) => boolean }): Promise<"time" | "stop" | "exit"> { return this.#do(() => this.#run(o)); }
+	async #run(o: { until: number; stop?: (w: World<M>) => boolean }): Promise<"time" | "stop" | "exit"> {
 		while (this.t < o.until) {
 			// Nothing can be sent before the first machine that has something to do: with all of them idle the window grows by that.
 			let next = Infinity;
@@ -200,7 +200,7 @@ export class World<M extends Machine = Patched> {
 			// `from`, and not `next`: a frame that was sent while the machines parked can be due before all of them stand.
 			await this.#window(this.opts.alone ? o.until : from + this.#lookahead);
 			this.before = this.opts.alone ? this.nodes.get(this.#names[0]!)!.before : from;
-			if (o.stop?.(this as unknown as World)) return "stop";
+			if (o.stop?.(this)) return "stop";
 			if ([...this.state.values()].every((s) => s.exit)) return "exit";
 		}
 		return "time";

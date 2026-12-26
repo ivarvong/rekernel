@@ -21,7 +21,8 @@ echo "== Linux 7.3.4"
 if ! git -C "$W/linux" rev-parse -q --verify HEAD > /dev/null; then git -C "$W/linux" fetch -q --depth 1 "$GIT" tag v7.3.4; git -C "$W/linux" checkout -q FETCH_HEAD; fi
 [ "$(git -C "$W/linux" rev-parse HEAD)" = $COMMIT ] && [ -z "$(git -C "$W/linux" status --porcelain)" ] || { echo "$W/linux isn't $COMMIT, unchanged"; exit 1; }
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KBUILD_BUILD_TIMESTAMP=2026-12-24 KBUILD_BUILD_USER=rekernel KBUILD_BUILD_HOST=rekernel
-export RUSTUP_TOOLCHAIN=1.100.1   # the kernel's configuration, which is a part of the file, names the Rust that it finds, though nothing here is compiled with it
+# Linux compiles nothing with Rust here, but it writes the version that it finds into its configuration, and that is a part of the file.
+export RUSTUP_TOOLCHAIN=1.100.1; rustc --version | grep -q '^rustc 1\.100\.1 ' || { echo "needs Rust 1.100.1: rustup toolchain install 1.100.1"; exit 1; }
 # The linker's build ID is also of the debug information, which has the folder's name in it. Without that name the kernel is the same file wherever it is built.
 unset KCPPFLAGS KCONFIG_ALLCONFIG KBUILD_DEFCONFIG LOCALVERSION LLVM   # the caller's, which would change the kernel
 export KCFLAGS="-fdebug-prefix-map=$W=/build" KAFLAGS="-fdebug-prefix-map=$W=/build"

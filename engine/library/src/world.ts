@@ -495,7 +495,7 @@ export class World {
 	/** @internal */ static async boot(spec: WorldSpec, kernel: Kernel, seed: string | number = 1): Promise<World> {
 		known("spec", spec, "boot()");
 		const b = await build(spec, kernel), w = new World(b, seedOf(seed, "seed"), spec.watch ?? {});
-		w.#core = await Core.boot({ seed: w.#boot, nodes: w.#nodes(w.#firstFaults()), ...linksOf(spec.network), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
+		w.#core = await Core.boot<Machine>({ seed: w.#boot, nodes: w.#nodes(w.#firstFaults()), ...linksOf(spec.network), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
 		return w;
 	}
 	/** @internal */ static async load(spec: WorldSpec, kernel: Kernel, bytes: Uint8Array | SnapshotParts): Promise<Snapshot> { return Snapshot.decode(await build(spec, kernel), bytes); }
@@ -509,7 +509,7 @@ export class World {
 		const memory = o.into && [...o.into.#core.nodes.values()].map((m) => m.memory);
 		await o.into?.dispose();
 		const w = new World(b, s.extra.seed, o.watch!, s.extra);
-		w.#core = await Core.restore(s.core, { seed, nodes: w.#nodes(Object.fromEntries(Object.entries(o.faults ?? {}).map(([k, f]) => [k, faultsOf(f)])), memory), ...(o.network ? linksOf(o.network) : {}), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
+		w.#core = await Core.restore<Machine>(s.core, { seed, nodes: w.#nodes(Object.fromEntries(Object.entries(o.faults ?? {}).map(([k, f]) => [k, faultsOf(f)])), memory), ...(o.network ? linksOf(o.network) : {}), alone: w.#alone, trace: false, onFrame: (f) => w.#frame(f) });
 		w.#origin = w.#latest = s;
 		if (seed !== undefined) { w.#random = new Prng(String(w.#core.opts.seed), "rekernel/random"); w.#luck(); }
 		if (rules) w.#rule(rules);
@@ -894,7 +894,7 @@ export class World {
 
 	/**
 	 * New luck from here on: interruptions, the network, disks and random(). With rewind(), it answers what else could have happened: `(await world.rewind(t)).reseed(2)`.
-	 * Unlike a snapshot, it doesn't stop the programs. The kernel's own random pool (/dev/urandom) stays: only a branch() with a seed gives that new bytes.
+	 * Unlike a snapshot, it doesn't stop the programs. The random pool of rekernel's own kernel (/dev/urandom) stays: only a branch() with a seed gives that new bytes. Unmodified kernels get new ones here, too.
 	 */
 	async reseed(seed: string | number): Promise<void> { await this.apply({ ...this.#mark(), do: "reseed", seed: seedOf(seed, "reseed()") }); }
 
@@ -935,7 +935,7 @@ export class World {
 		await this.#core.dispose();
 		this.#sides = structuredClone(s.extra.sides);
 		this.#observers = []; this.#profilers = [];
-		this.#core = await Core.restore(s.core, { nodes: this.#nodes({}, memories), alone: this.#alone, trace: false, onFrame: (f) => this.#frame(f) });
+		this.#core = await Core.restore<Machine>(s.core, { nodes: this.#nodes({}, memories), alone: this.#alone, trace: false, onFrame: (f) => this.#frame(f) });
 		this.#latest = s;
 	}
 	/** This run so far, as data that JSON can hold: `replay(recipe, machines)` makes it again, in another process and on another computer. */

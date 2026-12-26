@@ -324,7 +324,7 @@ describe(kernel.name ?? "rekernel's own Linux", { concurrency: 3 }, () => {
 	});
 	test("a frame is there when its event says, also if its sender was interrupted", async () => {
 		const start = Core.boot; let late = 0, all = 0;
-		Core.boot = async (o) => { const c = await start.call(Core, { ...o, onFrame: (f) => { if (f.fate === "ok") { all++; late += +(f.arrives < c.t); } o.onFrame?.(f); } }); return c; };
+		Core.boot = (async (o: Parameters<typeof start>[0]) => { const c = await start.call(Core, { ...o, onFrame: (f) => { if (f.fate === "ok") { all++; late += +(f.arrives < c.t); } o.onFrame?.(f); } }); return c; }) as typeof start;
 		try {
 			await using w = await boot({ seed: 41, machines: { a: {}, b: { faults: { interrupt: { every: "1ms", upTo: "2ms" } } } } });
 			await w.exec("b", "true"); await w.exec("a", "ping -q -c 100 -i 0.02 b");
