@@ -56,6 +56,11 @@ describe("examples", { concurrency: 2 }, () => {
 		assert.ok(lost.failed.length >= 4 && lost.failed.every((f) => /writes were confirmed, and \d+ are there$/.test(f.message!)));
 		assert.deepEqual([safe.why, safe.passed], [[], 20]); // a cut finds an open write in one of eight
 	});
+	test("tailwind/ builds the same CSS as plain Node", { skip: !process.env.TAILWIND && "NOT CHECKED: set TAILWIND=1. It downloads Node and Tailwind, 40 MB" }, async () => {
+		const r = await run([at("examples/tailwind/build.ts"), "--compare"]);
+		assert.equal(r.code, 0, r.err + r.out);
+		assert.equal(r.out.match(/the same CSS/g)?.length, 3, r.out);
+	});
 	test("look-back.ts finds the interruption, and most other futures from there count right", async () => {
 		const r = await run([at("examples/look-back.ts")]);
 		assert.equal(r.code, 0, r.err);

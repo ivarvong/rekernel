@@ -54,6 +54,7 @@ It isn't on npm yet. [Install it from this repository](engine/library/README.md#
 ## Built on it
 
 - [Run a Node project's tests](engine/library/examples/node-ci/README.md), and make flaky failures again
+- [Run Tailwind](engine/library/examples/tailwind/README.md): start it once, then build each page in a copy of the machine
 - [A control panel](engine/panel/README.md): one web page that runs Linux, breaks it and goes back
 - [Rules for system calls](engine/library/REFERENCE.md#rules-for-system-calls): refuse them, or answer them yourself. [For unmodified kernels](engine/multi-os/filter/README.md) too
 - [Bloodline](engine/bloodline/README.md) looks into running [Blood](https://github.com/anomalyco/blood) programs

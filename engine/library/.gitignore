@@ -7,6 +7,7 @@ examples/node-ci/.cache/
 examples/node-ci/node_modules/
 examples/node-ci/project/node_modules/
 examples/node-ci/node-ci.html
+examples/tailwind/.cache/
 test/burn/burn
 test/burn/burn-pie
 test/rules/rules

@@ -50,7 +50,7 @@ execFileSync(tsc, ["-p", `${here}tsconfig.build.json`, "--outDir", `${r}dist`, "
 for (const f of ["machine/wasm/hash.wasm", "trace/wasm/recorder.wasm", "trace/wasm/sampler.wasm"]) { mkdirSync(`${r}dist/${f.slice(0, f.lastIndexOf("/"))}`, { recursive: true }); copyFileSync(`${engine}${f}`, `${r}dist/${f}`); }
 copyFileSync(`${engine}../LICENSE`, `${r}LICENSE`);
 for (const f of ["README.md", "REFERENCE.md", "STABILITY.md", "LIMITS.md"]) if (existsSync(`${here}${f}`)) copyFileSync(`${here}${f}`, `${r}${f}`);
-cpSync(`${here}examples`, `${r}examples`, { recursive: true, filter: (f) => !/\/(kv\/kv|flaky\.test)(-freebsd)?$/.test(f) });
+cpSync(`${here}examples`, `${r}examples`, { recursive: true, filter: (f) => !/\/(kv\/kv|flaky\.test)(-freebsd)?$|\/tailwind\/(\.cache|out)$/.test(f) });
 const at = (f: string): { types: string; default: string } => ({ types: `./dist/library/src/${f}.d.ts`, default: `./dist/library/src/${f}.js` });
 json(`${r}package.json`, {
 	name: "rekernel", version: VERSION, description: "An instrumented Linux machine for your own software: see everything it does, change the conditions, replay any run exactly", license: "MIT", type: "module", repository,
