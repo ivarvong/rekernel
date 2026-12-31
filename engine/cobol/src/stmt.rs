@@ -482,7 +482,6 @@ impl Compiler<'_> {
                 }
             }
             Opnd::Lit(a, _) if a.is_num() => k == Kind::Alpha,
-            Opnd::Lit(_, b) => k == Kind::Alpha && b.iter().any(|c| c.is_ascii_digit()),
             Opnd::Fig(Fig::Zero) => k == Kind::Alpha,
             Opnd::Fig(Fig::Space) => numeric,
             Opnd::Fig(Fig::Quote) => numeric,

@@ -1,0 +1,133 @@
+ga: g1b
+  GnuCOBOL refused '' 
+  cob      0 '000154557000154557\n000154556\n0003661.25\n000003661\n000000007000000000\n000000002000000004000000003\n000000007000000007\n00000000154000.036615\n202\n' 
+gb: b12
+  GnuCOBOL 0 '/w/tmpkwhrb3j6/prog.bin|\n' 
+  cob      refused '' 
+gb: b13
+  GnuCOBOL 0 'prog.cob|P|\n' 
+  cob      refused '' 
+gc: c12
+  GnuCOBOL 0 ' |00|\nEC-SIZE-ZERO-DIVIDE            |\nEC-SIZE-OVERFLOW               |\n' 
+  cob      0 ' |00|\nEC-SIZE-ZERO-DIVIDE            |\nEC-SIZE-ZERO-DIVIDE            |\n' 
+gc: c7
+  GnuCOBOL 0 'AB\n0100010001000101\n' 
+  cob      1 '' 
+gc: c8
+  GnuCOBOL 0 '0000\n+000000000\n' 
+  cob      1 '0000\n' 
+gd: d1
+  GnuCOBOL 0 'abc\n+000.0\n000\n-00058\n  0\n+001.5\n-005.0\n' 
+  cob      0 'abc\n+000.0\n000\n+00012\n  0\n+001.5\n-005.0\n' 
+gd: d4
+  GnuCOBOL 0 'cdef\n3456\n12.9\n000x\n    \n' 
+  cob      0 'cdef\n3456\n12.9\n000x\n000 \n' 
+m1: abbreviations
+  GnuCOBOL refused '' 
+  cob      0 '1\n2\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n' 
+m2: call nested
+  GnuCOBOL refused '' 
+  cob      12 'SUB1 150062\n006subb2+0012\nSUB1 250073\n006subb3 +000000012\nSUB2 1\nSUB2 2\nSUB2 1\nSUB1 350074\nno y\n' 
+m5: f7 random
+  GnuCOBOL 0 '0.55413637\n0.04765157\n0.55413637\n0.56920464\n' 
+  cob      0 '0.06315319\n0.14344198\n0.06315319\n0.03202137\n' 
+m6: g1
+  GnuCOBOL refused '' 
+  cob      0 '20220821|2022-233|2022-W33-7|2022W337|2022233\n010101|01:01:01.50|00:01:01Z|01:01:01+01:30\n2022-08-21T01:01:01-01:00\n000154557000154557\n0003661.25\n000000007000000000000000002\n00000000154000.036615\n202\n' 
+m6: g5
+  GnuCOBOL 128 'ab c      |\n   ab c   |\n   ab c   |\n+000000000\n+000000000\n-000000001\n+000000128\n' 
+  cob      1 'ab c      |\n   ab c   |\n   ab c   |\n' 
+m6: g6 numeric edited sizes
+  GnuCOBOL refused '' 
+  cob      0 '00F0000F\n41F2313F\nBE0DCEC0\n' 
+r1: num lit long
+  GnuCOBOL 0 '1234567890123456789012345678901234567890\n' 
+  cob      refused '' 
+r2: read key bad
+  GnuCOBOL 0 '' 
+  cob      refused '' 
+r2: return fd
+  GnuCOBOL 0 '' 
+  cob      1 '' 
+r6: 1234567890
+  GnuCOBOL 0 '+00000140012873450194\nabc007\n' 
+  cob      0 '+00000000001234567890\nabc007\n' 
+r6: x-12
+  GnuCOBOL 0 '+ô0\nabc007\n' 
+  cob      0 '+ôÿ\nabc007\n' 
+r6: x1.5
+  GnuCOBOL 0 '\x0f.0\nabc007\n' 
+  cob      0 '\x0f.\x00\nabc007\n' 
+r9: hex lit
+  GnuCOBOL 0 'ABC255\n     |\nabc\x00|\n\x00a\x00b\n' 
+  cob      0 'ABC255\n     |\nabc\x00|\nab\n' 
+r9: when compiled
+  GnuCOBOL 0 '1\n' 
+  cob      refused '' 
+ra: comp1
+  GnuCOBOL 0 '1234567|\n1.3987665E+11|\n111|\n120|\n102|\n123|\n0|\n133|\n225|\n' 
+  cob      0 '1234567|\n-98765.43|\n1|\n12|\n12|\n0|\n0|\n-12|\n15|\n' 
+ra: const len
+  GnuCOBOL 0 '555\n' 
+  cob      0 '515\n' 
+rf: ABS(-3) + 1
+  GnuCOBOL refused '' 
+  cob      0 '+3+1\n' 
+rf: C MAX(1 "a")
+  GnuCOBOL 0 '+00001.00000\n' 
+  cob      0 '+00000.00000\n' 
+rf: C MAX("a" "bcd" "b")
+  GnuCOBOL 0 '+00234.00000\n' 
+  cob      0 '+00000.00000\n' 
+rf: I UPPER-CASE(A)
+  GnuCOBOL 0 'e\n' 
+  cob      0 'n\n' 
+rg: lenACOS(2)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenANNUITY(0.1 0)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenLENGTH(FUNCTION CURRENT-DATE)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenLENGTH(FUNCTION UPPER-CASE(S1(1:2)))
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenLENGTH(VV(1:2))
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenLENGTH(VV)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenLOG(-1)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenLOG10(0)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenMOD(5 0)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenORD-MAX(1 "a")
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenREM(5 0)
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+rg: lenSTORED-CHAR-LENGTH(S1(1:3))
+  GnuCOBOL 0 '000000004\n' 
+  cob      0 '000000009\n' 
+ri: ctl2
+  GnuCOBOL refused '' 
+  cob      0 '1\n' 
+ri: rec contains rg
+  GnuCOBOL refused '' 
+  cob      0 '00\n' {'f.dat': 'abcde'}
+rq: ce1
+  GnuCOBOL refused '' 
+  cob      0 '1\n' 
+rq: ce3
+  GnuCOBOL refused '' 
+  cob      0 '1\n' 
+1583 of 1627

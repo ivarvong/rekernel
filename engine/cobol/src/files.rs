@@ -147,6 +147,22 @@ impl File {
             host.write(&self.name, &self.data)
         }
     }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn flush(&mut self, host: &mut dyn Host, d: &FileDef) {
+        if self.is_open() && self.dirty {
+            self.save(host, d);
+        }
+    }
+    pub fn reload(&mut self, host: &mut dyn Host) {
+        if let Some(b) = host.read(&self.name)
+            && b.len() > self.data.len()
+        {
+            self.data = b;
+            self.end = 0;
+        }
+    }
     /// What goes to the terminal goes at once.
     pub fn show(&mut self, host: &mut dyn Host, d: &FileDef) {
         if d.term && self.dirty {

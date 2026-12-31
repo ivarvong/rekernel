@@ -142,7 +142,25 @@ impl Compiler<'_> {
                 config = true;
                 self.need("SECTION")?;
                 self.dot()?;
-            } else if self.eat("SOURCE-COMPUTER") || self.eat("I-O-CONTROL") {
+            } else if self.eat("I-O-CONTROL") {
+                self.eat_dot();
+                while !self.next_is_paragraph() {
+                    if self.eat("SAME") && self.eat("RECORD") {
+                        self.eat("AREA");
+                        self.eat("FOR");
+                        let mut group = vec![];
+                        while let Tok::Word(w) = self.peek()
+                            && !reserved(&w)
+                        {
+                            group.push(w);
+                            self.i += 1;
+                        }
+                        self.same.push(group);
+                    } else {
+                        self.i += 1;
+                    }
+                }
+            } else if self.eat("SOURCE-COMPUTER") {
                 self.skip_to_paragraph();
             } else if self.eat("OBJECT-COMPUTER") {
                 self.dot()?;
@@ -415,6 +433,7 @@ impl Compiler<'_> {
                                     f.org = Some(Org::Line);
                                     f.assign = Some((w, true));
                                 } else if matches!(w.as_str(), "DISK" | "TAPE" | "CARD-READER") {
+                                    f.device = true;
                                 } else if f.assign.is_none() {
                                     f.assign = Some((w, false));
                                 }
@@ -711,6 +730,20 @@ impl Compiler<'_> {
                     a
                 }
             }
+        } else if let Some(group) = self.same.iter().position(|g| g.contains(&name)) {
+            // SAME RECORD AREA: one area for all of them
+            if size > 65_535 {
+                return Err(format!("line {line}: the record of {name} is too large for SAME RECORD AREA"));
+            }
+            let key = format!("SAME {} {group}", self.unit);
+            match self.externals.get(&key) {
+                Some(&a) => a,
+                None => {
+                    let a = self.alloc(65_536);
+                    self.externals.insert(key, a);
+                    a
+                }
+            }
         } else {
             self.alloc(size + 1)
         };
@@ -723,7 +756,7 @@ impl Compiler<'_> {
             }
         }
         let rec = Ref { base: Base::Abs, off: area, len: size, subs: vec![], odo: None, attr: Rc::new(Attr { kind: Kind::Group, ..Attr::text(size as usize) }), refmod: None, item: usize::MAX };
-        let varies = min > 0 || varying.is_some() || (recs.iter().any(|&r| self.items[r].size != size) || least != size) && max == 0;
+        let varies = min > 0 || varying.is_some() || (recs.iter().any(|&r| self.items[r].size != size) || least != size) && max == 0 || max > 0 && recs.iter().any(|&r| self.items[r].size < size);
         // The record area starts with zero bytes, whatever its pictures say
         let linage_counter = if linage.is_some() { Some(self.special("LINAGE-COUNTER", Attr { kind: Kind::Native, digits: 9, ..Attr::text(4) })) } else { None };
         self.file_info.push(FileInfo { sel: sel.clone(), varying, linage: linage.map(|l| (l, linage_counter.unwrap())), reports: reports.clone() });

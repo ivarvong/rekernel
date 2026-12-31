@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 //! The intrinsic functions.
-use crate::Stop;
 use crate::dates::{self, Moment};
 use crate::field::*;
 use crate::ir::*;

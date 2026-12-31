@@ -1141,9 +1141,27 @@ impl<'h> Vm<'h> {
             None => Ok(0),
         }
     }
+    /// Everything written so far goes to the files, for a command or for another FD of the same file.
+    pub fn flush(&mut self) {
+        let p = self.p.clone();
+        for (f, d) in self.files.iter_mut().zip(&p.files) {
+            f.flush(self.host, d);
+        }
+    }
+    /// Brings in what another open FD of the same file wrote.
+    fn meet(&mut self, f: usize) {
+        if self.files[f].mode != Some(Mode::Input) || !(0..self.files.len()).any(|g| g != f && self.files[g].is_open() && self.files[g].name() == self.files[f].name()) {
+            return;
+        }
+        self.flush();
+        self.files[f].reload(self.host);
+    }
     fn open(&mut self, mode: Mode, f: usize) -> R<()> {
         let d = self.p.files[f].clone();
         let name = self.file_name(&d)?;
+        if (0..self.files.len()).any(|g| g != f && self.files[g].is_open() && self.files[g].name() == name) {
+            self.flush();
+        }
         let k = self.keys(&d);
         let s = if name.is_empty() { "31" } else { self.files[f].open(self.host, &d, &name, mode, &k) };
         if s.starts_with('0')
@@ -1164,11 +1182,16 @@ impl<'h> Vm<'h> {
     fn read(&mut self, f: usize, next: i8, into: &Option<Ref>, key: Option<usize>) -> R<()> {
         let d = self.p.files[f].clone();
         let (a, n) = (d.rec.off as usize, d.max as usize);
+        let mut read = n;
         let s = match d.org {
             Org::Seq | Org::Line => {
+                self.meet(f);
                 let (s, got) = self.files[f].read_seq(&d, &mut self.mem[a..a + n]);
                 if s.starts_with('0') {
                     self.got(&d, got)?;
+                    if d.org == Org::Seq {
+                        read = got.min(n);
+                    }
                 }
                 s
             }
@@ -1203,7 +1226,8 @@ impl<'h> Vm<'h> {
             && let Some(r) = into
         {
             let exc = self.exc;
-            let v = V { a: d.rec.attr.clone(), b: self.mem[a..a + n].to_vec() };
+            // INTO moves the record as text, whatever it is made of
+            let v = V { a: self.text1.clone(), b: self.mem[a..a + read].to_vec() };
             self.store_v(&v, r)?;
             self.exc = exc;
         }
@@ -1290,7 +1314,7 @@ impl<'h> Vm<'h> {
         }
         // The line end of the record before counts as the first line of AFTER
         let less = (after && adv.is_some()) as i64;
-        let mut advance = |vm: &mut Self, at: &mut i64| {
+        let advance = |vm: &mut Self, at: &mut i64| {
             if page || *at + n > body {
                 let rest = body - *at + bottom + top + 1 - less;
                 vm.files[f].raw(&vec![b'\n'; rest.max(0) as usize]);
@@ -1361,17 +1385,10 @@ impl<'h> Vm<'h> {
             return Ok(());
         }
         let d = self.p.files[f].clone();
-        // The USE procedures of this program, then of those around it
-        let mode = self.files[f].mode;
-        let mut unit = Some(self.frames.last().unwrap().unit);
-        let mut found = d.uses;
-        while found.is_none()
-            && let Some(u) = unit
-        {
-            found = mode.or(self.opening).and_then(|m| self.p.units[u].uses[m as usize]);
-            unit = self.p.units[u].parent;
-            break;
-        }
+        // The USE procedure for this file, then the one for the way it was opened
+        let mode = self.files[f].mode.or(self.opening);
+        let unit = self.frames.last().unwrap().unit;
+        let found = d.uses.or_else(|| mode.and_then(|m| self.p.units[unit].uses[m as usize]));
         if let Some(s) = found {
             let start = self.p.units[self.frames.last().unwrap().unit].procs[s].start;
             let exc = self.exc;
@@ -1842,7 +1859,7 @@ impl<'h> Vm<'h> {
                         s.at += 1;
                         let a = d.rec.off as usize;
                         self.mem[a..a + r.len()].copy_from_slice(r);
-                        let v = V { a: d.rec.attr.clone(), b: r.clone() };
+                        let v = V { a: self.text1.clone(), b: r.clone() };
                         if let Some(t) = into {
                             self.store_v(&v, t)?;
                         }

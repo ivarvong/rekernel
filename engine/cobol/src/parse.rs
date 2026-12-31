@@ -57,6 +57,7 @@ pub struct Compiler<'a> {
     // of this program alone
     pub selects: Vec<(String, Select)>,
     pub file_names: HashMap<String, usize>,
+    pub same: Vec<Vec<String>>, // SAME RECORD AREA
     pub report_files: HashMap<String, usize>,
     pub report_names: HashMap<String, usize>,
     pub rep_info: Vec<crate::rep::RepInfo>,
@@ -223,6 +224,7 @@ impl<'a> Compiler<'a> {
             devices: HashMap::new(),
             selects: vec![],
             file_names: HashMap::new(),
+            same: vec![],
             report_files: HashMap::new(),
             report_names: HashMap::new(),
             rep_info: vec![],
@@ -369,7 +371,7 @@ impl<'a> Compiler<'a> {
         if self.units.len() < 2 {
             return Err("there is no program here".into());
         }
-        let mut units: Vec<Unit> = self.units.into_iter().map(|u| u.unwrap_or_default()).collect();
+        let units: Vec<Unit> = self.units.into_iter().map(|u| u.unwrap_or_default()).collect();
         // A function that stands first isn't the program
         let main = (1..units.len()).find(|&i| !units[i].is_function).unwrap_or(1);
         if units[main].is_function {
@@ -426,6 +428,7 @@ impl<'a> Compiler<'a> {
         let config = (self.currency, self.collate_name.clone(), self.all_functions, self.own_functions.clone(), self.classes.clone(), self.alphabets.clone(), self.switches.clone(), self.switch_conds.clone(), self.devices.clone());
         let outer_selects = std::mem::take(&mut self.selects);
         let outer_files = self.file_names.clone();
+        self.same.clear();
         if parent.is_some() {
             let files = &self.files;
             self.file_names.retain(|_, f| files[*f].global);
@@ -867,6 +870,7 @@ impl<'a> Compiler<'a> {
         }
         if name == "LENGTH" || name == "BYTE-LENGTH" {
             match &args[0] {
+                Expr::O(Opnd::Lit(a, _)) if a.is_num() => return self.err("FUNCTION LENGTH doesn't take a number"),
                 Expr::O(Opnd::Lit(a, _)) => return Ok(int_lit(a.size as i128)),
                 // GnuCOBOL looks at the item alone, also when only a part of it stands there
                 Expr::O(Opnd::Ref(r)) if r.odo.is_none() => {

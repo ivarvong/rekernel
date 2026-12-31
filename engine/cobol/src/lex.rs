@@ -128,7 +128,7 @@ pub fn lex(w: &[Word], comma: bool) -> Res<Vec<Token>> {
                 k += 1;
                 continue;
             }
-            if x.is_ascii_alphanumeric() || x == '_' || x == '.' && c.get(k + 1).is_some_and(|d| d.is_ascii_digit()) || comma && x == ',' && c.get(k + 1).is_some_and(|d| d.is_ascii_digit()) || x as u32 > 127 {
+            if x.is_ascii_alphanumeric() || x == '_' || !comma && x == '.' && c.get(k + 1).is_some_and(|d| d.is_ascii_digit()) || comma && x == ',' && c.get(k + 1).is_some_and(|d| d.is_ascii_digit()) || x as u32 > 127 {
                 let from = k;
                 // A name or a number?
                 let mut e = k;

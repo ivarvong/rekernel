@@ -24,6 +24,7 @@ pub fn call(vm: &mut Vm, name: &str, args: &[Arg]) -> R<bool> {
     match name.as_str() {
         "SYSTEM" => {
             let c = text(vm, 0)?;
+            vm.flush();
             let Some(r) = vm.host.system(&c) else { return Ok(false) };
             code = r;
         }
