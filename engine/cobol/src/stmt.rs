@@ -445,6 +445,12 @@ impl Compiler<'_> {
         }
     }
 
+    fn need_display(&self, o: &Opnd) -> Res<()> {
+        match o {
+            Opnd::Ref(r) if r.attr.is_num() && r.attr.kind != Kind::Num => self.err(&format!("{} isn't USAGE DISPLAY", self.name_of(r))),
+            _ => Ok(()),
+        }
+    }
     pub fn check_move(&self, from: &Opnd, to: &Ref) -> Res<()> {
         let k = if to.refmod.is_some() { Kind::Alnum } else { to.attr.kind };
         let numeric = to.refmod.is_none() && (to.attr.is_num() || k == Kind::NumEd);
@@ -496,6 +502,31 @@ impl Compiler<'_> {
                 }
                 for t in &to {
                     self.check_move(&from, t)?;
+                }
+                if let Opnd::Lit(a, b) = &from
+                    && !a.is_num()
+                    && !b.iter().all(|c| c.is_ascii_digit())
+                {
+                    // GnuCOBOL puts the characters of a literal into a whole DISPLAY number as they are
+                    for t in std::mem::take(&mut to) {
+                        let raw = t.attr.kind == Kind::Num && t.attr.scale == 0 && !t.attr.sep && t.refmod.is_none();
+                        let from = if raw {
+                            let n = t.attr.size;
+                            let mut v = vec![b'0'; n.saturating_sub(b.len())];
+                            v.extend(&b[b.len().saturating_sub(n)..]);
+                            if let Some(l) = v.last_mut()
+                                && t.attr.signed
+                                && !l.is_ascii_digit()
+                            {
+                                *l = b'0';
+                            }
+                            Opnd::Lit(Rc::new(Attr { kind: Kind::Group, ..Attr::text(n) }), v.into())
+                        } else {
+                            from.clone()
+                        };
+                        self.emit(Op::Move(from, vec![t]));
+                    }
+                    return Ok(());
                 }
                 self.emit(Op::Move(from, to));
             }
@@ -775,7 +806,9 @@ impl Compiler<'_> {
                 loop {
                     let mut group = vec![];
                     while self.operand_here() {
-                        group.push(self.opnd()?);
+                        let o = self.opnd()?;
+                        self.need_display(&o)?;
+                        group.push(o);
                     }
                     if group.is_empty() {
                         return self.err("STRING needs something to join");

@@ -452,23 +452,59 @@ pub fn decode(a: &Attr, b: &[u8]) -> Dec {
     }
 }
 
-/// The number in a text: digits, with a sign and a point. None if there is something else.
+/// The number in a text, as MOVE sees it: a sign, digits, one point; spaces and commas between them don't count.
+/// None if there is something else.
 pub fn text_value(b: &[u8], _scale: i32) -> Option<Dec> {
-    let (mut v, mut scale, mut point, mut neg, mut clean) = (Vec::with_capacity(b.len()), 0, false, false, true);
-    for &c in b {
+    let (mut v, mut scale, mut point) = (Vec::with_capacity(b.len()), 0, false);
+    let from = b.iter().position(|&c| c != b' ').unwrap_or(b.len());
+    let neg = b.get(from) == Some(&b'-');
+    for &c in &b[from + (neg || b.get(from) == Some(&b'+')) as usize..] {
         match c {
             b'0'..=b'9' => {
                 v.push(c);
                 scale += point as i32;
             }
-            b'-' => neg = true,
-            b'+' | b' ' => {}
+            b' ' | b',' => {}
             b'.' if !point => point = true,
-            _ => clean = false,
+            _ => return None,
         }
     }
     let i = Int::parse(&v);
-    clean.then_some(Dec { v: if neg { i.neg() } else { i }, scale })
+    Some(Dec { v: if neg { i.neg() } else { i }, scale })
+}
+/// A text to a DISPLAY number. What follows the last digit that has a place isn't looked at.
+fn text_to_num(da: &Attr, s: &[u8], d: &mut [u8]) {
+    let size = d.len() - da.sep as usize;
+    let from = s.iter().position(|&c| c != b' ').unwrap_or(s.len());
+    let neg = s.get(from) == Some(&b'-');
+    let s = &s[from + (neg || s.get(from) == Some(&b'+')) as usize..];
+    let count = s.iter().take_while(|&&c| c != b'.').filter(|c| c.is_ascii_digit()).count();
+    let whole = (size as i32 - da.scale).max(0) as usize;
+    let mut out = vec![b'0'; size];
+    let (mut at, mut skip, mut point) = (whole.saturating_sub(count), count.saturating_sub(whole), false);
+    for &c in s {
+        if at >= size {
+            break;
+        }
+        match c {
+            b'0'..=b'9' if skip > 0 => skip -= 1,
+            b'0'..=b'9' => {
+                out[at] = c;
+                at += 1;
+            }
+            b' ' | b',' => {}
+            b'.' if !point => point = true,
+            _ => {
+                out.fill(b'0');
+                break;
+            }
+        }
+    }
+    let v = Int::parse(&out);
+    put_digits(da, &if neg && da.signed { v.neg() } else { v }, d);
+    if neg && da.sep && da.signed {
+        d[if da.lead { 0 } else { size }] = b'-';
+    }
 }
 
 fn put_digits(a: &Attr, v: &Int, out: &mut [u8]) {
@@ -625,10 +661,10 @@ pub fn digits_of(a: &Attr, b: &[u8]) -> Vec<u8> {
         }
         Kind::F32 | Kind::F64 => display(a, b),
         _ => {
-            let n = shown_digits(a);
+            let n = a.digits as usize;
             let d = decode(a, b).v.digits();
             let mut t = vec![b'0'; n.saturating_sub(d.len())];
-            t.extend(d.bytes());
+            t.extend(d.bytes().skip(d.len().saturating_sub(n)));
             if a.scale < 0 {
                 t.extend(std::iter::repeat_n(b'0', -a.scale as usize));
             }
@@ -639,12 +675,11 @@ pub fn digits_of(a: &Attr, b: &[u8]) -> Vec<u8> {
 
 fn shown_digits(a: &Attr) -> usize {
     match a.kind {
-        Kind::Native => match (a.size, a.signed) {
+        Kind::Native if !a.big_endian => match (a.size, a.signed) {
             (1, _) => 3,
             (2, _) => 5,
             (4, _) => 10,
-            (8, true) => 19,
-            (8, false) => 20,
+            (8, _) => 20,
             _ => 38,
         },
         _ => a.digits as usize,
@@ -684,35 +719,12 @@ pub fn mov(sa: &Attr, s: &[u8], da: &Attr, d: &mut [u8]) {
                 encode(da, &decode(sa, s), Round::Trunc, false, d);
                 return;
             }
-            // Text to a number
-            match text_value(s, 0) {
-                Some(v) if !s.contains(&b' ') || da.kind != Kind::Num => {
-                    encode(da, &v, Round::Trunc, false, d);
-                }
-                v => {
-                    if da.kind == Kind::Num && !da.sep && da.scale >= 0 {
-                        // As the characters stand
-                        let (whole, frac) = match s.iter().position(|&c| c == b'.') {
-                            Some(p) => (&s[..p], &s[p + 1..]),
-                            None => (s, &s[..0]),
-                        };
-                        let int = d.len().saturating_sub(da.scale as usize);
-                        for i in 0..int {
-                            d[int - 1 - i] = if i < whole.len() { whole[whole.len() - 1 - i] } else { b'0' };
-                        }
-                        for i in int..d.len() {
-                            d[i] = *frac.get(i - int).unwrap_or(&b'0');
-                        }
-                    } else {
-                        encode(da, &v.unwrap_or_else(|| loose(s)), Round::Trunc, false, d);
-                    }
-                }
+            if da.kind == Kind::Num && da.scale >= 0 {
+                return text_to_num(da, s, d);
             }
+            encode(da, &text_value(s, 0).unwrap_or(Dec::int(0)), Round::Trunc, false, d);
         }
     }
-}
-fn loose(s: &[u8]) -> Dec {
-    Dec { v: Int::parse(&s.iter().filter(|c| **c != b'.').map(|c| c & 15).collect::<Vec<_>>()), scale: s.iter().position(|&c| c == b'.').map_or(0, |p| (s.len() - p - 1) as i32) }
 }
 
 // ---------------------------------------------------------------- DISPLAY
@@ -738,7 +750,15 @@ pub fn display(a: &Attr, b: &[u8]) -> Vec<u8> {
         Kind::F64 => float_text(f64::from_le_bytes(b[..8].try_into().unwrap()), 16).into_bytes(),
         Kind::Pointer => format!("0x{:016x}", raw_binary(a, b) as u64).into_bytes(),
         Kind::Num | Kind::Packed | Kind::Bin | Kind::Native | Kind::Index => {
-            let mut t = digits_of(a, b);
+            let mut t = if a.kind == Kind::Native {
+                // Everything that its bytes can hold
+                let d = decode(a, b).v.digits();
+                let mut t = vec![b'0'; shown_digits(a).saturating_sub(d.len())];
+                t.extend(d.bytes());
+                t
+            } else {
+                digits_of(a, b)
+            };
             if a.scale > 0 && a.kind != Kind::Native {
                 let s = a.scale as usize;
                 if t.len() < s {
@@ -826,6 +846,8 @@ pub fn is_numeric(a: &Attr, b: &[u8]) -> bool {
             let n = b.len();
             b.iter().enumerate().all(|(i, x)| x >> 4 < 10 && if i + 1 < n { x & 15 < 10 } else if a.signed { matches!(x & 15, 12 | 13 | 15) } else { matches!(x & 15, 15 | 12) })
         }
+        // GnuCOBOL's answer for floating point
+        Kind::F32 | Kind::F64 => false,
         Kind::Alnum | Kind::Alpha | Kind::Group | Kind::NumEd | Kind::AlnumEd => !b.is_empty() && b.iter().all(|c| c.is_ascii_digit()),
         _ => true,
     }

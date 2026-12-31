@@ -1060,7 +1060,7 @@ impl Compiler<'_> {
                 (None, Usage::F64) => Attr { kind: Kind::F64, signed: true, digits: 15, ..Attr::text(8) },
                 (None, Usage::Index) => Attr::index(),
                 (None, Usage::Pointer) => Attr { kind: Kind::Pointer, digits: 20, ..Attr::text(8) },
-                (None, Usage::Long(n, s)) => Attr { kind: Kind::Native, signed: s, digits: [0, 3, 5, 0, 10, 0, 0, 0, 19][n as usize], ..Attr::text(n as usize) },
+                (None, Usage::Long(n, s)) => Attr { kind: Kind::Native, signed: s, digits: [0, 2, 4, 0, 9, 0, 0, 0, 18][n as usize], ..Attr::text(n as usize) },
                 (None, _) => return bad("neither a PICTURE nor items below it"),
             };
             let num = a.kind == Kind::Num;
@@ -1470,6 +1470,7 @@ pub fn default_fill(a: &Attr, out: &mut [u8]) {
         Kind::Index => {
             encode(a, &Dec::int(1), Round::Trunc, false, out);
         }
+        Kind::NumEd => out.copy_from_slice(&a.pic.as_ref().unwrap().edit(&Dec::int(0), a.bwz)),
         _ => out.fill(b' '),
     }
 }

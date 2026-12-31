@@ -546,6 +546,9 @@ impl<'h> Vm<'h> {
                 let v = self.val(l)?;
                 let c = if (v.a.is_num() || v.a.kind == Kind::Pointer) && matches!(r, Opnd::Fig(Fig::Zero | Fig::Null)) {
                     decode(&v.a, &v.b).cmp(&Dec::int(0))
+                } else if v.a.is_num() && v.a.kind != Kind::Num && matches!(r, Opnd::Fig(_)) {
+                    // GnuCOBOL compares the bytes as they lie in memory
+                    cmp_text(&v.b, &vec![f[0]; v.b.len()], order)
                 } else {
                     let t = if v.a.is_num() { digits_of(&v.a, &v.b) } else { v.b };
                     let mut w: Vec<u8> = f.iter().cycle().take(t.len()).copied().collect();
@@ -711,7 +714,7 @@ impl<'h> Vm<'h> {
             return Ok(());
         }
         'all: for (o, by) in from {
-            let mut t = self.text_of(o, false)?;
+            let mut t = self.val(o)?.b;
             if let Some(d) = by {
                 let d = self.text_of(d, true)?;
                 if let Some(k) = find(&t, &d, 0) {
@@ -1389,9 +1392,9 @@ impl<'h> Vm<'h> {
                 let (at, n) = self.at(&q.0)?;
                 // The remainder goes with the quotient as it was cut, not rounded
                 let cut = Dec { v: v.rescale(q.0.attr.scale, Round::Trunc).0, scale: q.0.attr.scale };
+                // GnuCOBOL stores the remainder even if the quotient didn't fit
                 if !encode(&q.0.attr, &v, q.1, *strict, &mut self.mem[at..at + n]) {
                     self.exc = 1;
-                    return Ok(true);
                 }
                 let rem = x.sub(&cut.mul(&y));
                 let (at, n) = self.at(r)?;
