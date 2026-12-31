@@ -1869,12 +1869,13 @@ impl<'h> Vm<'h> {
     fn accept(&mut self, v: V, r: &Ref) -> R<()> {
         let (x, n) = self.at(r)?;
         let a = self.attr(r);
-        if a.is_num() && a.kind != Kind::Num || a.kind == Kind::NumEd {
-            let d = crate::func::numval(&v.b);
-            encode(&a, &d, Round::Trunc, false, &mut self.mem[x..x + n]);
-        } else if a.kind == Kind::Num {
-            let d = crate::func::numval(&v.b);
-            encode(&a, &d, Round::Trunc, false, &mut self.mem[x..x + n]);
+        if a.is_float() {
+            encode(&a, &crate::func::numval(&v.b), Round::Trunc, false, &mut self.mem[x..x + n]);
+        } else if a.is_num() || a.kind == Kind::NumEd {
+            // Like a MOVE of the text, but a DISPLAY number takes no more characters than it has
+            let cut = if a.kind == Kind::Num { v.b.len().min(n) } else { v.b.len() };
+            let from = Attr::text(cut);
+            mov(&from, &v.b[..cut], &a, &mut self.mem[x..x + n]);
         } else {
             put_text(&v.b, a.just, &mut self.mem[x..x + n]);
         }

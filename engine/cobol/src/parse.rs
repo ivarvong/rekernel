@@ -670,6 +670,9 @@ impl<'a> Compiler<'a> {
     pub fn refer(&mut self) -> Res<Ref> {
         let q = self.name_q()?;
         let id = self.find(&q)?;
+        if q.1.is_empty() && self.file_names.contains_key(&q.0) {
+            return self.err(&format!("{} is a file and an item", q.0));
+        }
         self.refer_rest(id)
     }
     pub fn refer_rest(&mut self, id: usize) -> Res<Ref> {
@@ -800,6 +803,15 @@ impl<'a> Compiler<'a> {
                 }
                 return self.err("LENGTH OF needs an item");
             }
+            let at = self.i;
+            let q = self.name_q()?;
+            if let Ok(i) = self.find(&q)
+                && !self.items[i].dims.is_empty()
+                && !self.sym("(")
+            {
+                return Ok(int_lit(self.items[i].size as i128)); // one element of a table needs no subscript
+            }
+            self.i = at;
             let r = self.refer()?;
             return Ok(if r.odo.is_none() && r.refmod.is_none() { int_lit(r.len as i128) } else {
                 let signed = !self.items.get(r.item).is_some_and(|i| i.any);
@@ -889,8 +901,8 @@ impl<'a> Compiler<'a> {
     }
     fn power(&mut self) -> Res<Expr> {
         let mut a = self.unary()?;
-        while self.eat_sym("**") {
-            let b = self.unary()?;
+        if self.eat_sym("**") {
+            let b = self.power()?; // GnuCOBOL works from the right: 2 ** 3 ** 2 is 512
             self.check_num(&a)?;
             self.check_num(&b)?;
             a = Expr::Bin(b'^', Box::new(plain(a)), Box::new(plain(b)));

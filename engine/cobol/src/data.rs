@@ -835,6 +835,12 @@ impl Compiler<'_> {
                     self.need("VALUE")?;
                     self.eat("IS");
                 }
+                if self.is("LENGTH") {
+                    // The records so far get their sizes now
+                    for &r in &roots {
+                        self.layout(r, 0, &[], base)?;
+                    }
+                }
                 let e = self.expr()?;
                 it.constant = Some(match e {
                     Expr::O(o) => o,

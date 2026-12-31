@@ -669,7 +669,7 @@ pub mod fun {
     }
     pub fn pow(a: &Dec, b: &Dec) -> Option<Dec> {
         if a.is_zero() {
-            return if b.is_zero() || b.is_neg() { None } else { Some(Dec::int(0)) };
+            return if b.is_neg() { None } else { Some(Dec::int(b.is_zero() as i128)) }; // GnuCOBOL gives 1 for 0 ** 0
         }
         if b.is_int() {
             let n = b.trunc().to_i128()?;

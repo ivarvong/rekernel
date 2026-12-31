@@ -257,12 +257,17 @@ impl Compiler<'_> {
             }
         }
         let altered: Vec<usize> = self.alters.iter().map(|&r| found[r]).collect();
+        for p in &self.u.procs {
+            if self.names[self.unit].contains_key(&p.name) || self.file_names.get(&p.name).is_some_and(|f| self.u.files.contains(f)) {
+                return Err(format!("{} is a data name and a procedure name", p.name));
+            }
+        }
         // Every paragraph name must be unique in its section
         for i in 0..self.u.procs.len() {
             for j in 0..i {
                 let (a, b) = (&self.u.procs[i], &self.u.procs[j]);
-                if !a.is_section && !b.is_section && a.name == b.name && a.section == b.section {
-                    return Err(format!("there are two paragraphs {}", a.name));
+                if a.name == b.name && (a.is_section || b.is_section || a.section == b.section) {
+                    return Err(format!("there are two procedures {}", a.name));
                 }
             }
         }
@@ -1301,7 +1306,8 @@ impl Compiler<'_> {
             self.i = at;
             r
         };
-        if !inline_times && (self.is_name() || matches!(self.peek(), Tok::Num(_))) {
+        let forever = matches!(self.peek(), Tok::Word(w) if w == "FOREVER");
+        if !inline_times && !forever && (self.is_name() || matches!(self.peek(), Tok::Num(_))) {
             let a = self.proc_ref(false)?;
             let b = if self.eat("THRU") || self.eat("THROUGH") { self.proc_ref(true)? } else { a };
             target = Some((a, b));
@@ -1332,8 +1338,10 @@ impl Compiler<'_> {
             }
             Ok(())
         };
-        if self.eat("UNTIL") {
-            if self.eat("EXIT") {
+        let forever = target.is_none() && matches!(self.peek(), Tok::Word(w) if w == "FOREVER");
+        if forever || self.eat("UNTIL") {
+            if forever || self.is("EXIT") {
+                self.i += 1;
                 let top = self.here();
                 body(self)?;
                 self.emit(Op::Jump(top));
