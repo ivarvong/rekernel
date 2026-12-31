@@ -2,11 +2,12 @@
 // Disk images with a FAT file system: makes them, writes files into them, reads files out of them. FAT12 and FAT16, short names.
 const u16 = (b, o) => b[o] | (b[o + 1] << 8), u32 = (b, o) => (u16(b, o) | (u16(b, o + 2) << 16)) >>> 0;
 const p16 = (b, o, v) => { b[o] = v; b[o + 1] = v >> 8; }, p32 = (b, o, v) => { p16(b, o, v & 0xffff); p16(b, o + 2, v >>> 16); };
-/** Date and time as DOS writes them. Every file that this file writes gets the same, so an image is a function of its files. */
-const STAMP = [0, (2026 - 1980) << 9 | 1 << 5 | 1];
+/** Date and time as DOS writes them: 1 January 1990, before the clock that a run starts with, or make would build everything again. An image is a function of its files. */
+const STAMP = [0, (1990 - 1980) << 9 | 1 << 5 | 1];
 
+// The name is "MSDOS4.0" because MS-DOS 4 looks for it: without it, it guesses where the folders are, and loses files.
 function format(b, o, { sectors, heads, track, hidden = 0, media, cluster, roots, fat, drive, label = "NO NAME    ", kind }) {
-	b.set([0xeb, 0x3c, 0x90], o); b.set(Buffer.from("REKERNEL"), o + 3); p16(b, o + 11, 512); b[o + 13] = cluster; p16(b, o + 14, 1); b[o + 16] = 2; p16(b, o + 17, roots); if (sectors < 65536) p16(b, o + 19, sectors); else p32(b, o + 32, sectors);
+	b.set([0xeb, 0x3c, 0x90], o); b.set(Buffer.from("MSDOS4.0"), o + 3); p16(b, o + 11, 512); b[o + 13] = cluster; p16(b, o + 14, 1); b[o + 16] = 2; p16(b, o + 17, roots); if (sectors < 65536) p16(b, o + 19, sectors); else p32(b, o + 32, sectors);
 	b[o + 21] = media; p16(b, o + 22, fat); p16(b, o + 24, track); p16(b, o + 26, heads); p32(b, o + 28, hidden); b[o + 36] = drive; b[o + 38] = 0x29; p32(b, o + 39, 0x20261231); b.set(Buffer.from(label.padEnd(11).slice(0, 11)), o + 43); b.set(Buffer.from(kind), o + 54); p16(b, o + 510, 0xaa55);
 	for (let f = 0; f < 2; f++) { const at = o + 512 * (1 + f * fat); b[at] = media; b[at + 1] = 0xff; b[at + 2] = 0xff; if (kind === "FAT16   ") b[at + 3] = 0xff; }
 }
