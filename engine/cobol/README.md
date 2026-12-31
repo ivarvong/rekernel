@@ -82,7 +82,7 @@ GnuCOBOL's faults are copied, except where it writes garbage or loses data:
 
 ## Check it yourself
 
-You need Linux with root for chroot, Python 3 and gpgv. rekernel needs Node 24.
+You need Linux with root for chroot, Python 3 and gpgv. For the rekernel part you need Node 24, and rekernel itself [installed](../library/README.md#install) in this folder.
 
 ```sh
 python3 -I reference/root.py amd64 /tmp/amd64.tar   # Ubuntu's GnuCOBOL, from Ubuntu's servers, signatures checked
