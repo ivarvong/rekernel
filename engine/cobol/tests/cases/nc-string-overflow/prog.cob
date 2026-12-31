@@ -1,0 +1,38 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. STROVER.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  TARGET          PIC X(8).
+       01  P               PIC S99.
+       PROCEDURE DIVISION.
+       CHECKING.
+           MOVE "--------" TO TARGET.
+           STRING "ABCDE" "FGHIJ" DELIMITED BY SIZE INTO TARGET
+               ON OVERFLOW DISPLAY "OVERFLOW"
+               NOT ON OVERFLOW DISPLAY "FITS"
+           END-STRING.
+           DISPLAY TARGET.
+           MOVE "--------" TO TARGET. MOVE 6 TO P.
+           STRING "XYZ" DELIMITED BY SIZE INTO TARGET POINTER P
+               ON OVERFLOW DISPLAY "OVERFLOW"
+               NOT ON OVERFLOW DISPLAY "FITS"
+           END-STRING.
+           DISPLAY TARGET " " P.
+           STRING "Q" DELIMITED BY SIZE INTO TARGET POINTER P
+               ON OVERFLOW DISPLAY "OVERFLOW"
+               NOT ON OVERFLOW DISPLAY "FITS"
+           END-STRING.
+           DISPLAY TARGET " " P.
+           MOVE 0 TO P.
+           STRING "Q" DELIMITED BY SIZE INTO TARGET POINTER P
+               ON OVERFLOW DISPLAY "OVERFLOW"
+               NOT ON OVERFLOW DISPLAY "FITS"
+           END-STRING.
+           DISPLAY TARGET " " P.
+           MOVE 8 TO P.
+           STRING "12" DELIMITED BY SIZE INTO TARGET POINTER P
+               ON OVERFLOW DISPLAY "OVERFLOW"
+               NOT ON OVERFLOW DISPLAY "FITS"
+           END-STRING.
+           DISPLAY TARGET " " P.
+           STOP RUN.

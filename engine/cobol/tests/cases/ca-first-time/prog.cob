@@ -1,0 +1,36 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ALTMAIN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  ROUND-NO     PIC 9.
+       PROCEDURE DIVISION.
+       MAIN.
+           PERFORM VARYING ROUND-NO FROM 1 BY 1 UNTIL ROUND-NO > 4
+               IF ROUND-NO = 4 CANCEL "FIRSTTIM" END-IF
+               CALL "FIRSTTIM" USING ROUND-NO
+           END-PERFORM.
+           STOP RUN.
+       END PROGRAM ALTMAIN.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FIRSTTIM.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  FIRST-SW     PIC X VALUE "Y".
+           88  FIRST-CALL   VALUE "Y".
+           88  LATER-CALL   VALUE "N".
+       01  HISTORY-T.
+           05  HIST     PIC 9 OCCURS 5 VALUE 0.
+       01  H-IX         PIC 9 VALUE 0.
+       LINKAGE SECTION.
+       01  L-R          PIC 9.
+       PROCEDURE DIVISION USING L-R.
+       MAIN.
+           IF FIRST-CALL
+               DISPLAY "SETTING UP IN ROUND " L-R
+               SET LATER-CALL TO TRUE
+           END-IF.
+           ADD 1 TO H-IX.
+           MOVE L-R TO HIST(H-IX).
+           DISPLAY "HISTORY " HISTORY-T.
+           GOBACK.
+       END PROGRAM FIRSTTIM.

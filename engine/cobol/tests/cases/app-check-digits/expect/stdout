@@ -1,0 +1,17 @@
+L 4539578763621486      16 VALID               
+L 4539578763621487      16 INVALID             
+L 79927398713           11 VALID               
+L 49927398A16           11 NOT TESTED          
+I 0-306-40615-2         10 VALID               
+I 0-8044-2957-X         10 VALID               
+I 0-306-40615-3         10 INVALID             
+I 0-306-4061            08 WRONG LENGTH        
+E 9780306406157         13 VALID               
+E 4006381333931         13 VALID               
+E 4006381333913         13 INVALID             
+M 794001010123456789    18 REST 75             
+M 97                    02 REST 00             
+? 123                   03 NOT TESTED          
+VALID: 06
+CHECK DIGIT FOR 978013110362 IS 7
+CHECK DIGIT FOR 123456789012 IS 8

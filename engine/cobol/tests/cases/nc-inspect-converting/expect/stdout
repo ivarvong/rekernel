@@ -1,0 +1,7 @@
+UPPER   HELLO, WORLD: CODE [ABC]
+LOWER   hello, world: code [abc]
+LEET    H3110, W0r1d: C0d3 [abc]
+BEFORE  HELLO, World: Code [abc]
+BETWEEN Hello, World: CODE [abc]
+SPACES  Hello  World  CODE  abc 
+STARS   *ello, *orld: *ode [abc]

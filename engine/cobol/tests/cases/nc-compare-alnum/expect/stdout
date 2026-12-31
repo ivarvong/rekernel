@@ -1,0 +1,10 @@
+PADDED         EQUAL   
+SPACE < !      LESS    
+UPPER < LOWER  LESS    
+GROUP = ITEM   EQUAL   
+LITERAL PADDED EQUAL   
+ABC > ABB99    GREATER 
+Z > ABCDEF     GREATER 
+10 < 9 AS TEXT LESS    
+SPACES         EQUAL   
+ALL ab         EQUAL   

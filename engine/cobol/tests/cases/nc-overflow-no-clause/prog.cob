@@ -1,0 +1,19 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. WRAPS.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  D3      PIC 9(3)        VALUE 998.
+       01  S3      PIC S9(3)       VALUE -998.
+       01  P3      PIC S9(3) COMP-3 VALUE 998.
+       01  M3      PIC 9(3)V9.
+       01  E3      PIC ZZ9.
+       PROCEDURE DIVISION.
+       WRAPPING.
+           ADD 5 TO D3. DISPLAY "DISPLAY  " D3.
+           SUBTRACT 5 FROM S3. DISPLAY "SIGNED   " S3.
+           ADD 5 TO P3. DISPLAY "PACKED   " P3.
+           MULTIPLY 25 BY 41 GIVING D3. DISPLAY "GIVING   " D3.
+           COMPUTE M3 = 12345.67. DISPLAY "COMPUTE  " M3.
+           COMPUTE E3 = 1000 + 7. DISPLAY "EDITED   [" E3 "]".
+           COMPUTE M3 ROUNDED = 999.96. DISPLAY "ROUNDED  " M3.
+           STOP RUN.

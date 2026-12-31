@@ -1,0 +1,31 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INSPCONV.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  LOWER-SET     PIC X(26) VALUE "abcdefghijklmnopqrstuvwxyz".
+       01  UPPER-SET     PIC X(26) VALUE "ABCDEFGHIJKLMNOPQRSTUVWXYZ".
+       01  MSG           PIC X(24).
+       01  SRC           PIC X(24) VALUE "Hello, World: Code [abc]".
+       PROCEDURE DIVISION.
+       CONVERT.
+           MOVE SRC TO MSG.
+           INSPECT MSG CONVERTING LOWER-SET TO UPPER-SET.
+           DISPLAY "UPPER   " MSG.
+           INSPECT MSG CONVERTING UPPER-SET TO LOWER-SET.
+           DISPLAY "LOWER   " MSG.
+           MOVE SRC TO MSG.
+           INSPECT MSG CONVERTING "elo" TO "310".
+           DISPLAY "LEET    " MSG.
+           MOVE SRC TO MSG.
+           INSPECT MSG CONVERTING LOWER-SET TO UPPER-SET BEFORE ",".
+           DISPLAY "BEFORE  " MSG.
+           MOVE SRC TO MSG.
+           INSPECT MSG CONVERTING LOWER-SET TO UPPER-SET
+               AFTER INITIAL ":" BEFORE INITIAL "[".
+           DISPLAY "BETWEEN " MSG.
+           INSPECT MSG CONVERTING "[]:," TO SPACES.
+           DISPLAY "SPACES  " MSG.
+           MOVE SRC TO MSG.
+           INSPECT MSG CONVERTING "HWC" TO "***".
+           DISPLAY "STARS   " MSG.
+           STOP RUN.

@@ -1,0 +1,42 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. IXSEQ.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT PARTS ASSIGN "parts.idx" ORGANIZATION INDEXED
+               ACCESS SEQUENTIAL RECORD KEY PART-NO STATUS PST.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  PARTS.
+       01  PART-REC.
+           02  PART-NO        PIC 9(4).
+           02  PART-DESC      PIC X(8).
+       WORKING-STORAGE SECTION.
+       01  PST                PIC XX.
+       PROCEDURE DIVISION.
+       MAKE-FILE.
+           OPEN OUTPUT PARTS.
+           MOVE 0010 TO PART-NO. MOVE "BOLT" TO PART-DESC.
+           PERFORM PUT-IT.
+           MOVE 0030 TO PART-NO. MOVE "NUT" TO PART-DESC.
+           PERFORM PUT-IT.
+           MOVE 0020 TO PART-NO. MOVE "LATE" TO PART-DESC.
+           PERFORM PUT-IT.
+           MOVE 0030 TO PART-NO. MOVE "TWICE" TO PART-DESC.
+           PERFORM PUT-IT.
+           MOVE 0040 TO PART-NO. MOVE "WASHER" TO PART-DESC.
+           PERFORM PUT-IT.
+           CLOSE PARTS.
+       LIST-FILE.
+           OPEN INPUT PARTS.
+           PERFORM UNTIL PST = "10"
+               READ PARTS
+                   AT END DISPLAY "END " PST
+                   NOT AT END DISPLAY PART-NO " " PART-DESC " " PST
+               END-READ
+           END-PERFORM.
+           CLOSE PARTS.
+           STOP RUN.
+       PUT-IT.
+           WRITE PART-REC INVALID KEY
+               DISPLAY "REFUSED " PART-NO " STATUS " PST.

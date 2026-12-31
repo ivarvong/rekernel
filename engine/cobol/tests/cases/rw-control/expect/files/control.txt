@@ -1,0 +1,40 @@
+REGION   ITEM        AMOUNT
+
+EAST     LAMP        12.50
+EAST     DESK       199.99
+         TOTAL EAST        212.49
+
+NORTH    CHAIR       45.00
+         TOTAL NORTH        45.00
+
+WEST     LAMP        12.50
+WEST     SHELF    1,000.00
+WEST     RUG          0.01
+         TOTAL WEST      1,012.51
+
+GRAND TOTAL              1,270.00
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

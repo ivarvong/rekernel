@@ -1,0 +1,26 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SIGNTEST.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  VAL-TABLE.
+           05  VAL   PIC S9(3)V9 COMP-3 OCCURS 4 TIMES.
+       01  K         PIC 9 COMP.
+       PROCEDURE DIVISION.
+       LOAD-UP.
+           MOVE 12.5 TO VAL(1)
+           MOVE -0.1 TO VAL(2)
+           MOVE 0 TO VAL(3)
+           MOVE -999.9 TO VAL(4)
+           PERFORM VARYING K FROM 1 BY 1 UNTIL K > 4
+               DISPLAY "VALUE " VAL(K)
+               IF VAL(K) IS POSITIVE DISPLAY "  POSITIVE" END-IF
+               IF VAL(K) IS NEGATIVE DISPLAY "  NEGATIVE" END-IF
+               IF VAL(K) IS ZERO DISPLAY "  ZERO" END-IF
+               IF VAL(K) IS NOT POSITIVE DISPLAY "  NOT POSITIVE" END-IF
+               IF VAL(K) NOT NEGATIVE DISPLAY "  NOT NEGATIVE" END-IF
+               IF VAL(K) + 0.1 IS ZERO DISPLAY "  SUM IS ZERO" END-IF
+               IF VAL(K) * -1 IS POSITIVE
+                   DISPLAY "  OPPOSITE IS POSITIVE"
+               END-IF
+           END-PERFORM
+           STOP RUN.

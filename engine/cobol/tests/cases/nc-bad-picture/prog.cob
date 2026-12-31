@@ -1,0 +1,10 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. BADPIC.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  A-FIELD     PIC 9(3)V9V9.
+       01  B-FIELD     PIC X(4).
+       PROCEDURE DIVISION.
+           MOVE 1.5 TO A-FIELD
+           DISPLAY A-FIELD
+           STOP RUN.

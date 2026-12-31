@@ -1,0 +1,37 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FNDATE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  D1         PIC 9(8) VALUE 20240228.
+       01  D2         PIC 9(8) VALUE 20240301.
+       01  N          PIC S9(7).
+       01  E          PIC -(6)9.
+       01  DOW        PIC 9.
+       01  NAMES      PIC X(21) VALUE "SUNMONTUEWEDTHUFRISAT".
+       01  NT REDEFINES NAMES.
+           05  DN     PIC X(3) OCCURS 7.
+       01  I          PIC 9.
+       PROCEDURE DIVISION.
+       MAIN.
+           COMPUTE N = FUNCTION INTEGER-OF-DATE(16010101).
+           MOVE N TO E. DISPLAY "DAY ONE       " E.
+           COMPUTE N = FUNCTION INTEGER-OF-DATE(20000101).
+           MOVE N TO E. DISPLAY "2000-01-01    " E.
+           COMPUTE N = FUNCTION INTEGER-OF-DATE(D2)
+                     - FUNCTION INTEGER-OF-DATE(D1).
+           MOVE N TO E. DISPLAY "LEAP DISTANCE " E.
+           COMPUTE N = FUNCTION INTEGER-OF-DATE(19991231).
+           PERFORM VARYING I FROM 1 BY 1 UNTIL I > 3
+               COMPUTE D1 = FUNCTION DATE-OF-INTEGER(N + I)
+               DISPLAY "PLUS " I " " D1
+           END-PERFORM.
+           COMPUTE D1 = FUNCTION DATE-OF-INTEGER(
+               FUNCTION INTEGER-OF-DATE(20230115) + 45).
+           DISPLAY "45 DAYS ON    " D1.
+           COMPUTE DOW = FUNCTION MOD(
+               FUNCTION INTEGER-OF-DATE(19690720), 7) + 1.
+           DISPLAY "1969-07-20    " DN(DOW).
+           COMPUTE DOW = FUNCTION MOD(
+               FUNCTION INTEGER-OF-DATE(20240229), 7) + 1.
+           DISPLAY "2024-02-29    " DN(DOW).
+           STOP RUN.

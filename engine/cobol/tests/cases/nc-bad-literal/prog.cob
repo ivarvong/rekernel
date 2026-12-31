@@ -1,0 +1,7 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. BADQUOTE.
+       PROCEDURE DIVISION.
+       MAIN.
+           DISPLAY "THIS TEXT HAS NO END.
+           DISPLAY "FINE".
+           STOP RUN.

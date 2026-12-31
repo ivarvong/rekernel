@@ -1,0 +1,31 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. MULT.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       77  HOURS       PIC 9(3)V9    VALUE 37.5.
+       77  RATE        PIC 9(3)V99   VALUE 18.65.
+       77  PAY-DUE     PIC 9(5)V99.
+       77  PAY-RND     PIC 9(5)V9.
+       77  FACTOR      PIC S9(4)     VALUE 3.
+       77  FACTOR-2    PIC S9(4)     VALUE -4.
+       77  PRODUCT     PIC S9(8) COMP.
+       77  P3          PIC S9(6)V99 COMP-3.
+       PROCEDURE DIVISION.
+       M-1.
+           MULTIPLY HOURS BY RATE GIVING PAY-DUE.
+           DISPLAY "GIVING        " PAY-DUE.
+           MULTIPLY HOURS BY RATE GIVING PAY-RND ROUNDED.
+           DISPLAY "ROUNDED       " PAY-RND.
+           MULTIPLY 2 BY FACTOR FACTOR-2.
+           DISPLAY "BY TWO ITEMS  " FACTOR " " FACTOR-2.
+           MULTIPLY FACTOR BY FACTOR-2 GIVING PRODUCT P3.
+           DISPLAY "SIGNS         " PRODUCT " " P3.
+           MULTIPLY FACTOR-2 BY FACTOR-2.
+           DISPLAY "SQUARED       " FACTOR-2.
+           MULTIPLY 0.1 BY P3.
+           DISPLAY "ONE TENTH     " P3.
+           MULTIPLY 0.05 BY P3 ROUNDED.
+           DISPLAY "ROUND NEG     " P3.
+           MULTIPLY 0 BY PRODUCT.
+           DISPLAY "BY ZERO       " PRODUCT.
+           STOP RUN.

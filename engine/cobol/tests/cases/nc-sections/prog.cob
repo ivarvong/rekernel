@@ -1,0 +1,27 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SECTIONS.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  TOTAL     PIC 9(4) VALUE 0.
+       PROCEDURE DIVISION.
+       DRIVER SECTION.
+       INIT.
+           PERFORM ADDING.
+           PERFORM SHOWING.
+           PERFORM STEP-1 OF ADDING.
+           PERFORM STEP-1 IN SHOWING.
+           PERFORM STEP-2 OF ADDING THRU STEP-1 OF SHOWING.
+           PERFORM ADDING THRU SHOWING 2 TIMES.
+           DISPLAY "FINAL " TOTAL.
+           STOP RUN.
+       ADDING SECTION.
+       STEP-1.
+           ADD 1 TO TOTAL.
+       STEP-2.
+           ADD 10 TO TOTAL.
+           PERFORM STEP-1.
+       SHOWING SECTION.
+       STEP-1.
+           DISPLAY "TOTAL " TOTAL.
+       STEP-2.
+           ADD 100 TO TOTAL.

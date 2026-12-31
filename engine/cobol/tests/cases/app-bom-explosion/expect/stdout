@@ -1,0 +1,29 @@
+PARTS 09 LINKS 09
+EXPLOSION OF BIKE
+  . FRAM FRAME             10                     
+    . TUBE TUBING CM      4,200                   
+    . BALL BALL BEARING     240                   
+  . WHEL WHEEL             20                     
+    . RIM  RIM               20                   
+    . SPOK SPOKE            720                   
+    . HUB  HUB               20                   
+      . BALL BALL BEARING     360                 
+  . SEAT SEAT              10                     
+PART           NEEDED        COST
+FRAME              10      450.00
+WHEEL              20        0.00
+RIM                20      250.00
+SPOKE             720      108.00
+HUB                20      179.80
+BALL BEARING      600       12.00
+TUBING CM       4,200      504.00
+SEAT               10      199.90
+MATERIAL COST            1,703.70
+DEEPEST LEVEL 04
+EXPLOSION OF WHEL
+  . RIM  RIM                1                     
+    . BIKE BICYCLE            1                   
+      . FRAM FRAME              1                 
+        . TUBE TUBING CM        420               
+        . BALL BALL BEARING      24               
+CYCLE: WHEL IS INSIDE ITSELF AT LEVEL 03

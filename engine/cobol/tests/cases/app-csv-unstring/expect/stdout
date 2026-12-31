@@ -1,0 +1,27 @@
+HEADER HAS 05 FIELDS
+  01 [id                  ]
+  02 [name                ]
+  03 [category            ]
+  04 [price               ]
+  05 [qty                 ]
+LINE 001: 05 FIELDS, NAME LEN  6, FIRST DELIMITER ,
+  0101 Hammer                      125.00
+LINE 002: 05 FIELDS, NAME LEN  8, FIRST DELIMITER ,
+  0102 Nail box                    798.00
+LINE 003: 05 FIELDS, NAME LEN 10, FIRST DELIMITER ;
+  0007 Semi colon                   24.00
+LINE 004: BLANK
+LINE 005: 05 FIELDS, NAME LEN  6, FIRST DELIMITER ,
+  BAD ID abc                 
+LINE 006: 05 FIELDS, NAME LEN  4, FIRST DELIMITER ,
+  0103 Glue                         54.00
+LINE 007: 05 FIELDS, NAME LEN  6, FIRST DELIMITER ,
+  0104 Return                      -40.00
+LINE 008: 02 FIELDS, NAME LEN  9, FIRST DELIMITER ,
+  TOO SHORT, SKIPPED
+LINE 009: 05 FIELDS, NAME LEN 34, FIRST DELIMITER ,
+  9999 A name that is far t         50.00
+CATEGORY   LINES          VALUE
+tools        003         109.00
+fasteners    002         848.00
+(NONE)       001          54.00

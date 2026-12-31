@@ -1,0 +1,16 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. RDREC.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT F-IN ASSIGN "f.txt" LINE SEQUENTIAL.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  F-IN.
+       01  F-REC    PIC X(5).
+       PROCEDURE DIVISION.
+       MAIN.
+           OPEN INPUT F-IN.
+           READ G-IN AT END DISPLAY "END".
+           CLOSE F-IN.
+           STOP RUN.

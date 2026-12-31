@@ -1,0 +1,37 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. EIGHTEEN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  A18        PIC S9(18)       VALUE 999999999999999998.
+       01  B18        PIC S9(18)       VALUE 123456789012345678.
+       01  C18        PIC S9(18) COMP.
+       01  P18        PIC S9(18) COMP-3.
+       01  F18        PIC S9(9)V9(9)   VALUE 123456789.987654321.
+       01  G18        PIC S9(9)V9(9).
+       01  SMALL-F    PIC SV9(18)      VALUE .000000000000000001.
+       01  R18        PIC S9(18).
+       PROCEDURE DIVISION.
+       COMPUTE-THEM.
+           ADD 1 TO A18.
+           DISPLAY "ADD          " A18.
+           ADD 1 TO A18 ON SIZE ERROR DISPLAY "OVERFLOW AT 19 DIGITS".
+           DISPLAY "KEPT         " A18.
+           SUBTRACT B18 FROM A18 GIVING C18.
+           DISPLAY "SUBTRACT     " C18.
+           COMPUTE P18 = C18 - A18 - A18.
+           DISPLAY "NEGATIVE     " P18.
+           MULTIPLY F18 BY 2 GIVING G18.
+           DISPLAY "FRACTIONS    " G18.
+           DIVIDE B18 BY 1000000001 GIVING C18 REMAINDER R18.
+           DISPLAY "QUOTIENT     " C18.
+           DISPLAY "REMAINDER    " R18.
+           COMPUTE R18 = C18 * 1000000001 + R18.
+           DISPLAY "CHECK        " R18.
+           IF R18 = B18 DISPLAY "SAME" ELSE DISPLAY "OTHER".
+           ADD SMALL-F SMALL-F GIVING SMALL-F.
+           DISPLAY "TINY         " SMALL-F.
+           DIVIDE 1 BY 3 GIVING SMALL-F.
+           DISPLAY "THIRD        " SMALL-F.
+           DIVIDE 2 BY 3 GIVING SMALL-F ROUNDED.
+           DISPLAY "TWO THIRDS   " SMALL-F.
+           STOP RUN.

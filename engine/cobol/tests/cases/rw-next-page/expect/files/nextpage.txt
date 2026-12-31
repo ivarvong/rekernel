@@ -1,0 +1,45 @@
+ROOM 1A    P.1
+
+ TOM     55
+ UNA     91
+ MARKS  146
+
+
+
+
+
+
+
+
+
+
+ROOM 1B    P.2
+
+ VIC     70
+ WYN     68
+ XAN      9
+ MARKS  147
+
+
+
+
+
+
+
+
+
+ROOM 2C    P.3
+
+ YVES    88
+ MARKS   88
+
+
+
+
+
+
+
+
+
+
+

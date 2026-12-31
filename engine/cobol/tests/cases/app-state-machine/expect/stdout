@@ -1,0 +1,36 @@
+LINE 1
+  NAME    [rate1]
+  SYMBOL  [=]
+  NUMBER  [12.75]
+  SYMBOL  [*]
+  SYMBOL  [(]
+  NAME    [hours]
+  SYMBOL  [+]
+  NUMBER  [3]
+  SYMBOL  [)]
+  COMMENT [ pay      ]
+LINE 2
+  NAME    [say]
+  STRING  [it is 5 # o clock]
+  NAME    [twice]
+LINE 3
+  NAME    [x]
+  SYMBOL  [=]
+  BAD CHARACTER . AFTER 1.2       
+  SYMBOL  [.]
+  NUMBER  [3]
+  SYMBOL  [;]
+  NAME    [y]
+  SYMBOL  [=]
+  BAD CHARACTER z AFTER 4         
+  NAME    [z]
+LINE 4
+  STRING IS NOT CLOSED
+LINE 5
+SYMBOL  09
+NAME    07
+NUMBER  02
+NUMBER  01
+STRING  01
+COMMENT 01
+ERRORS  03

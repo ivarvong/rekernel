@@ -1,0 +1,19 @@
+19960210 O B001 MARTIN DUE 1996/03/02                          
+19960210 O B002 MARTIN REFERENCE ONLY                          
+19960212 O B001 OLSEN  OUT WITH MARTIN                         
+19960227 O B003 OLSEN  DUE 1996/03/01                          
+19960301 X B001 MARTIN DUE 1996/03/16                          
+19960301 X B001 OLSEN  NOT YOUR LOAN                           
+19960303 I B003 OLSEN  FINE   2.00 FOR OLSEN                   
+19960318 I B001 MARTIN FINE   0.30 FOR MARTIN                  
+19960401 O B001 OLSEN  DUE 1996/04/22                          
+19960430 X B001 OLSEN  CANNOT EXTEND                           
+19961224 I B001 OLSEN  FINE  20.00 FOR OLSEN                   
+19961224 I B001 OLSEN  WAS NOT OUT                             
+19970101 O B009 MARTIN NO SUCH BOOK                            
+19981220 O B004 PETERS DUE 1999/01/10                          
+FINES  22.30
+B001 WAR AND PEACE         002 LOANS, NOW       
+B002 ATLAS OF THE WORLD    000 LOANS, NOW       
+B003 ORGANIC CHEMISTRY     001 LOANS, NOW       
+B004 THE SMALL GARDEN      001 LOANS, NOW PETERS

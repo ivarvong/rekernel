@@ -1,0 +1,15 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. AMBIG.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  SENDER.
+           05  ACCOUNT-NO   PIC 9(6) VALUE 111111.
+           05  BRANCH       PIC 9(2) VALUE 1.
+       01  RECEIVER.
+           05  ACCOUNT-NO   PIC 9(6) VALUE 222222.
+           05  BRANCH       PIC 9(2) VALUE 2.
+       PROCEDURE DIVISION.
+       MAIN.
+           DISPLAY BRANCH OF SENDER.
+           DISPLAY ACCOUNT-NO.
+           STOP RUN.

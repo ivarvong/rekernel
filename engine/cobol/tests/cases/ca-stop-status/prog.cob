@@ -1,0 +1,25 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. STOPM.
+       PROCEDURE DIVISION.
+       MAIN.
+           DISPLAY "MAIN STARTS".
+           CALL "STOPS" USING BY CONTENT "GO".
+           DISPLAY "MAIN GOES ON".
+           CALL "STOPS" USING BY CONTENT "NO".
+           DISPLAY "NEVER PRINTED".
+           STOP RUN.
+       END PROGRAM STOPM.
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. STOPS.
+       DATA DIVISION.
+       LINKAGE SECTION.
+       01  FLAG     PIC XX.
+       PROCEDURE DIVISION USING FLAG.
+       MAIN.
+           IF FLAG = "NO"
+               DISPLAY "SUB STOPS THE RUN"
+               MOVE 12 TO RETURN-CODE
+               STOP RUN
+           END-IF
+           DISPLAY "SUB RETURNS".
+       END PROGRAM STOPS.

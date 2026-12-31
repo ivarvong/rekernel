@@ -1,0 +1,10 @@
+RANDOM R08   
+NEXT   R11    AT 11
+  1 NEW1  
+  2 R02   
+  5 R05   
+  8 R08   
+ 14 NEW14 
+ 17 R17   
+ 20 R20   
+END 10

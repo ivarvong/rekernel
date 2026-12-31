@@ -1,0 +1,10 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CPUNDEF.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY "one.cpy" REPLACING ==FIELD-A== BY ==FIELD-Z==.
+       PROCEDURE DIVISION.
+       MAIN.
+           MOVE 1 TO FIELD-A.
+           DISPLAY FIELD-Z.
+           STOP RUN.

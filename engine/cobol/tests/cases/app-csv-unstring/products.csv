@@ -1,0 +1,10 @@
+id,name,category,price,qty
+101,Hammer,tools,12.50,10
+102,Nail box,fasteners,3.99,200
+7;Semi colon;tools;8;3
+
+abc,Broken,tools,1,1
+103,Glue,,4.5,12
+104,Return,tools,20.00,-2
+105,too short
+9999,A name that is far too long for it,fasteners,0.05,1000

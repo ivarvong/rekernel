@@ -1,0 +1,38 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FNEXP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  R         PIC S9(6)V9(6).
+       01  E         PIC -(6)9.9(6).
+       01  X         PIC S9(3)V99 VALUE -12.75.
+       01  LB        PIC X(8).
+       PROCEDURE DIVISION.
+       MAIN.
+           MOVE "EXP 0" TO LB.
+           COMPUTE R ROUNDED = FUNCTION EXP(0). PERFORM SHOW.
+           MOVE "EXP 1" TO LB.
+           COMPUTE R ROUNDED = FUNCTION EXP(1). PERFORM SHOW.
+           MOVE "EXP -2" TO LB.
+           COMPUTE R ROUNDED = FUNCTION EXP(-2). PERFORM SHOW.
+           MOVE "EXP10 3" TO LB.
+           COMPUTE R ROUNDED = FUNCTION EXP10(3). PERFORM SHOW.
+           MOVE "EXP10 -1" TO LB.
+           COMPUTE R ROUNDED = FUNCTION EXP10(-1). PERFORM SHOW.
+           MOVE "ABS" TO LB.
+           COMPUTE R = FUNCTION ABS(X). PERFORM SHOW.
+           MOVE "ABS EXPR" TO LB.
+           COMPUTE R = FUNCTION ABS(3 - 10). PERFORM SHOW.
+           MOVE "SIGN -" TO LB.
+           COMPUTE R = FUNCTION SIGN(X). PERFORM SHOW.
+           MOVE "SIGN +" TO LB.
+           COMPUTE R = FUNCTION SIGN(0.01). PERFORM SHOW.
+           MOVE "SIGN 0" TO LB.
+           COMPUTE R = FUNCTION SIGN(0). PERFORM SHOW.
+           MOVE "PI" TO LB.
+           COMPUTE R ROUNDED = FUNCTION PI. PERFORM SHOW.
+           MOVE "E" TO LB.
+           COMPUTE R ROUNDED = FUNCTION E. PERFORM SHOW.
+           STOP RUN.
+       SHOW.
+           MOVE R TO E.
+           DISPLAY LB E.

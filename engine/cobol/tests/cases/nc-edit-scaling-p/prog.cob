@@ -1,0 +1,35 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SCALEP.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  THOUSANDS        PIC 9(3)P(3).
+       01  MILLIONTHS       PIC P(3)9(3).
+       01  SGN-HUND         PIC S9(2)PP COMP-3.
+       01  PLAIN            PIC 9(8)V9(6).
+       01  T-BYTES REDEFINES PLAIN PIC X(14).
+       PROCEDURE DIVISION.
+       GO-PARA.
+           MOVE 123456 TO THOUSANDS.
+           DISPLAY "THOUSANDS      " THOUSANDS.
+           MOVE THOUSANDS TO PLAIN.
+           DISPLAY "PLAIN          " PLAIN.
+           ADD 5000 TO THOUSANDS.
+           MOVE THOUSANDS TO PLAIN.
+           DISPLAY "PLUS 5000      " PLAIN.
+           ADD 999 TO THOUSANDS.
+           MOVE THOUSANDS TO PLAIN.
+           DISPLAY "PLUS 999       " PLAIN.
+           MOVE 0.000789 TO MILLIONTHS.
+           MOVE MILLIONTHS TO PLAIN.
+           DISPLAY "MILLIONTHS     " PLAIN.
+           MULTIPLY 1000 BY MILLIONTHS GIVING PLAIN.
+           DISPLAY "TIMES 1000     " PLAIN.
+           MOVE -1250 TO SGN-HUND.
+           COMPUTE PLAIN = SGN-HUND * -1.
+           DISPLAY "HUNDREDS       " PLAIN.
+           COMPUTE SGN-HUND ROUNDED = 1250.
+           MOVE SGN-HUND TO PLAIN.
+           DISPLAY "ROUNDED        " PLAIN.
+           DISPLAY "SIZES          " FUNCTION LENGTH(THOUSANDS) " "
+               FUNCTION LENGTH(MILLIONTHS).
+           STOP RUN.

@@ -1,0 +1,20 @@
+PLAYER LIST        PAGE  1
+--------------------------
+
+  ANDERSON          12
+  BRUNO              7
+  CHEN             150
+
+
+
+
+
+
+
+
+
+
+
+
+
+

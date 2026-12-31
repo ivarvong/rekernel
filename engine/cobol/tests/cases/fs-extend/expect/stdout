@@ -1,0 +1,12 @@
+PASS 1 OPEN 00 00
+PASS 2 OPEN 00 00
+PASS 3 OPEN 00 00
+LOG pass number 1       
+LOG pass number 2       
+LOG pass number 3       
+BIN 0001
+BIN 0002
+BIN 0003
+BIN 0004
+BIN 0005
+BIN 0006

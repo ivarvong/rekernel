@@ -1,0 +1,37 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. MOVE-SIGNED.
+       ENVIRONMENT DIVISION.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  WORK-FIELDS.
+           05  NEG-VAL        PIC S9(4)V99 VALUE -123.45.
+           05  POS-VAL        PIC S9(4)V99 VALUE +123.45.
+           05  UNS-VAL        PIC 9(4)V99.
+           05  SGN-VAL        PIC S9(6)V9(3).
+           05  SMALL-SGN      PIC S99.
+           05  EDIT-VAL       PIC -(6)9.99.
+       PROCEDURE DIVISION.
+       START-IT.
+           MOVE NEG-VAL TO UNS-VAL.
+           DISPLAY "NEG TO UNSIGNED: " UNS-VAL.
+           MOVE NEG-VAL TO SGN-VAL.
+           DISPLAY "NEG TO SIGNED:   " SGN-VAL.
+           MOVE SGN-VAL TO EDIT-VAL.
+           DISPLAY "NEG EDITED:      " EDIT-VAL.
+           MOVE POS-VAL TO SGN-VAL.
+           DISPLAY "POS TO SIGNED:   " SGN-VAL.
+           MOVE NEG-VAL TO SMALL-SGN.
+           DISPLAY "NEG TRUNCATED:   " SMALL-SGN.
+           MOVE -5000 TO SMALL-SGN.
+           DISPLAY "NEG TO ZERO:     " SMALL-SGN.
+           IF SMALL-SGN = ZERO DISPLAY "IT EQUALS ZERO"
+              ELSE DISPLAY "IT IS NOT ZERO".
+           IF SMALL-SGN IS NEGATIVE DISPLAY "IT IS NEGATIVE"
+              ELSE DISPLAY "IT IS NOT NEGATIVE".
+           MOVE UNS-VAL TO SGN-VAL.
+           DISPLAY "UNS TO SIGNED:   " SGN-VAL.
+           MOVE -0.01 TO SGN-VAL.
+           DISPLAY "MINUS 0.01:      " SGN-VAL.
+           MOVE -7 TO SMALL-SGN UNS-VAL.
+           DISPLAY "MINUS 7:         " SMALL-SGN " " UNS-VAL.
+           STOP RUN.

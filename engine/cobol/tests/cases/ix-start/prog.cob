@@ -1,0 +1,81 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. IXSTART.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT TOWNS ASSIGN "towns.idx" ORGANIZATION IS INDEXED
+               ACCESS IS DYNAMIC RECORD KEY IS TOWN-KEY
+               FILE STATUS IS TST.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  TOWNS.
+       01  TOWN-REC.
+           05  TOWN-KEY.
+               10  STATE         PIC XX.
+               10  TOWN          PIC X(8).
+           05  POP               PIC 9(5).
+       WORKING-STORAGE SECTION.
+       01  TST                   PIC XX.
+       01  LBL                   PIC X(14).
+       PROCEDURE DIVISION.
+       SETUP-PARA.
+           OPEN OUTPUT TOWNS
+           MOVE "NYALBANY  00100" TO TOWN-REC WRITE TOWN-REC
+           MOVE "NYUTICA   00060" TO TOWN-REC WRITE TOWN-REC
+           MOVE "MEBATH    00008" TO TOWN-REC WRITE TOWN-REC
+           MOVE "ORBEND    00099" TO TOWN-REC WRITE TOWN-REC
+           MOVE "ORSALEM   00175" TO TOWN-REC WRITE TOWN-REC
+           CLOSE TOWNS
+           OPEN INPUT TOWNS.
+       TESTS.
+           MOVE "NYUTICA" TO TOWN-KEY
+           MOVE "EQUAL" TO LBL
+           START TOWNS KEY IS EQUAL TO TOWN-KEY
+               INVALID KEY DISPLAY LBL "INVALID " TST
+               NOT INVALID KEY PERFORM NEXT-TWO
+           END-START
+           MOVE "NYUTICA" TO TOWN-KEY
+           MOVE "GREATER" TO LBL
+           START TOWNS KEY IS GREATER THAN TOWN-KEY
+               INVALID KEY DISPLAY LBL "INVALID " TST
+               NOT INVALID KEY PERFORM NEXT-TWO
+           END-START
+           MOVE "NYBATAVIA" TO TOWN-KEY
+           MOVE "NOT LESS" TO LBL
+           START TOWNS KEY IS NOT LESS THAN TOWN-KEY
+               INVALID KEY DISPLAY LBL "INVALID " TST
+               NOT INVALID KEY PERFORM NEXT-TWO
+           END-START
+           MOVE "OR" TO STATE
+           MOVE "PARTIAL =" TO LBL
+           START TOWNS KEY = STATE
+               INVALID KEY DISPLAY LBL "INVALID " TST
+               NOT INVALID KEY PERFORM NEXT-TWO
+           END-START
+           MOVE "MA" TO STATE
+           MOVE "PARTIAL = NONE" TO LBL
+           START TOWNS KEY = STATE
+               INVALID KEY DISPLAY LBL " INVALID " TST
+               NOT INVALID KEY PERFORM NEXT-TWO
+           END-START
+           MOVE "NY" TO STATE
+           MOVE "PARTIAL >" TO LBL
+           START TOWNS KEY > STATE
+               INVALID KEY DISPLAY LBL "INVALID " TST
+               NOT INVALID KEY PERFORM NEXT-TWO
+           END-START
+           MOVE HIGH-VALUES TO TOWN-KEY
+           MOVE ">= HIGH" TO LBL
+           START TOWNS KEY >= TOWN-KEY
+               INVALID KEY DISPLAY LBL "INVALID " TST
+               NOT INVALID KEY PERFORM NEXT-TWO
+           END-START
+           CLOSE TOWNS
+           STOP RUN.
+       NEXT-TWO.
+           PERFORM 2 TIMES
+               READ TOWNS NEXT
+                   AT END DISPLAY LBL "AT END " TST
+                   NOT AT END DISPLAY LBL TOWN-REC
+               END-READ
+           END-PERFORM.

@@ -1,0 +1,11 @@
+3     depth 01 top     3
+4     depth 02 top     4
++     depth 01 top     7
+5     depth 02 top     5
+*     depth 01 top    35
+2     depth 02 top     2
+-     depth 01 top    33
+7     depth 02 top     7
+7     depth 03 top     7
+*     depth 02 top    49
++     depth 01 top    82

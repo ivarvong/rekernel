@@ -1,0 +1,47 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. SEQREW.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT ACCT ASSIGN TO "acct.dat" FILE STATUS ST.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  ACCT.
+       01  ACCT-REC.
+           02 ACCT-NO     PIC 999.
+           02 BALANCE     PIC S9(4)V99 SIGN TRAILING SEPARATE.
+       WORKING-STORAGE SECTION.
+       01  ST             PIC XX.
+       01  K              PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       0100-MAKE.
+           OPEN OUTPUT ACCT.
+           MOVE 101 TO ACCT-NO. MOVE 50.25 TO BALANCE. WRITE ACCT-REC.
+           MOVE 102 TO ACCT-NO. MOVE -20 TO BALANCE. WRITE ACCT-REC.
+           MOVE 103 TO ACCT-NO. MOVE 1000 TO BALANCE. WRITE ACCT-REC.
+           MOVE 104 TO ACCT-NO. MOVE -0.01 TO BALANCE. WRITE ACCT-REC.
+           CLOSE ACCT.
+       0200-UPDATE.
+           OPEN I-O ACCT.
+           DISPLAY "OPEN I-O " ST.
+           PERFORM 4 TIMES
+               READ ACCT
+               IF BALANCE < 0
+                   SUBTRACT 5 FROM BALANCE
+                   REWRITE ACCT-REC
+                   DISPLAY "REWROTE " ACCT-NO " " ST
+               END-IF
+           END-PERFORM.
+           REWRITE ACCT-REC.
+           DISPLAY "SECOND REWRITE " ST.
+           READ ACCT AT END DISPLAY "END " ST.
+           REWRITE ACCT-REC.
+           DISPLAY "REWRITE AFTER END " ST.
+           CLOSE ACCT.
+       0300-LIST.
+           OPEN INPUT ACCT.
+           PERFORM WITH TEST AFTER UNTIL ST = "10"
+               READ ACCT NOT AT END DISPLAY ACCT-REC END-READ
+           END-PERFORM.
+           CLOSE ACCT.
+           STOP RUN.

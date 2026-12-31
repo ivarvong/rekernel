@@ -1,0 +1,30 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. USAGES.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  U1    PIC S9(4) USAGE IS BINARY VALUE -1.
+       01  U2    PIC S9(4) COMP-4 VALUE -2.
+       01  U3    PIC S9(4) COMPUTATIONAL VALUE -3.
+       01  U4    PIC S9(5) USAGE PACKED-DECIMAL VALUE -4.
+       01  U5    PIC S9(5) COMPUTATIONAL-3 VALUE -5.
+       01  U6    PIC S9(9) COMPUTATIONAL-5 VALUE -6.
+       01  U7    PIC S9(4) USAGE DISPLAY VALUE -7.
+       01  GROUP-B USAGE COMP.
+           05  GB-1  PIC S9(4) VALUE 10.
+           05  GB-2  PIC S9(9) VALUE 20.
+       01  GROUP-P COMP-3.
+           05  GP-1  PIC S9(3) VALUE 30.
+           05  GP-2  PIC S9(4)V9 VALUE 40.5.
+       01  TOTAL PIC S9(5)V9.
+       PROCEDURE DIVISION.
+       MAIN.
+           DISPLAY U1 " " U2 " " U3 " " U4 " " U5 " " U6 " " U7.
+           ADD U1 U2 U3 U4 U5 U6 U7 GIVING TOTAL.
+           DISPLAY "TOTAL " TOTAL.
+           ADD GB-1 GB-2 GP-1 GP-2 GIVING TOTAL.
+           DISPLAY "GROUPS " TOTAL.
+           DISPLAY "SIZES " FUNCTION LENGTH(GROUP-B) " "
+               FUNCTION LENGTH(GROUP-P).
+           MOVE GP-2 TO GB-2. MOVE GB-2 TO GP-1.
+           DISPLAY "MOVED " GB-2 " " GP-1.
+           STOP RUN.

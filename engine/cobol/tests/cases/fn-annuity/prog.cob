@@ -1,0 +1,37 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. FNANN.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  LOAN          PIC 9(7)V99 VALUE 10000.
+       01  RATE          PIC V9(6) VALUE .01.
+       01  MONTHS        PIC 999 VALUE 6.
+       01  PAYMENT       PIC 9(7)V99.
+       01  INTEREST      PIC 9(7)V99.
+       01  FACTOR        PIC 9V9(8).
+       01  M             PIC 99.
+       01  OUT-LINE.
+           05  O-M       PIC Z9.
+           05  O-INT     PIC ZZ,ZZ9.99.
+           05  O-BAL     PIC ZZZ,ZZ9.99.
+       PROCEDURE DIVISION.
+       MAIN.
+           COMPUTE FACTOR ROUNDED = FUNCTION ANNUITY(RATE, MONTHS).
+           DISPLAY "FACTOR " FACTOR.
+           COMPUTE PAYMENT ROUNDED =
+               LOAN * FUNCTION ANNUITY(RATE, MONTHS).
+           DISPLAY "PAYMENT " PAYMENT.
+           PERFORM VARYING M FROM 1 BY 1 UNTIL M > MONTHS
+               COMPUTE INTEREST ROUNDED = LOAN * RATE
+               IF M = MONTHS COMPUTE PAYMENT = LOAN + INTEREST END-IF
+               COMPUTE LOAN = LOAN + INTEREST - PAYMENT
+               MOVE M TO O-M
+               MOVE INTEREST TO O-INT
+               MOVE LOAN TO O-BAL
+               DISPLAY OUT-LINE
+           END-PERFORM.
+           DISPLAY "LAST PAYMENT " PAYMENT.
+           COMPUTE FACTOR ROUNDED = FUNCTION ANNUITY(0, 8).
+           DISPLAY "ZERO RATE " FACTOR.
+           COMPUTE FACTOR ROUNDED = FUNCTION ANNUITY(0.05, 1).
+           DISPLAY "ONE PERIOD " FACTOR.
+           STOP RUN.

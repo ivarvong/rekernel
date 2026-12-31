@@ -1,0 +1,10 @@
+[12345] NUM                       
+[1234 ]                       NOT#
+[ 1234]                       NOT#
+[-1234]                       NOT#
+[ABCDE]     ALPHA       UPPER NOT#
+[abcde]     ALPHA LOWER       NOT#
+[Ab De]     ALPHA             NOT#
+[AB1DE]                       NOT#
+[     ]     ALPHA LOWER UPPER NOT#
+[1.234]                       NOT#

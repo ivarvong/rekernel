@@ -1,0 +1,21 @@
+REGION SALESMAN  PRODUCT  UNITS       AMOUNT                
+EAST   ALLEN     BOLTS       15       187.50                
+EAST   ALLEN     NAILS      100       500.00                
+EAST   ALLEN     TOTAL      115       687.50*               
+EAST   BAKER     NAILS       20       100.00                
+EAST   BAKER     TOTAL       20       100.00*               
+EAST   TOTAL                135       787.50**              
+NORTH  BAKER     BOLTS      999    12,487.50                
+NORTH  BAKER     GLUE         1         9.99                
+NORTH  BAKER     TOTAL    1,000    12,497.49*               
+NORTH  COLE      GLUE        12       119.88                
+NORTH  COLE      TOTAL       12       119.88*               
+NORTH  TOTAL              1,012    12,617.37**              
+WEST   DIXON     BOLTS        1        12.50                
+WEST   DIXON     GLUE         2        19.98                
+WEST   DIXON     NAILS        3        15.00                
+WEST   DIXON     TOTAL        6        47.48*               
+WEST   ELLIS     NAILS      999    99,999.99                
+WEST   ELLIS     TOTAL      999    99,999.99*               
+WEST   TOTAL              1,005   100,047.47**              
+GRAND TOTAL               2,152   113,452.34                

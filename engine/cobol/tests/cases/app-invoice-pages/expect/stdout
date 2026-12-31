@@ -1,0 +1,35 @@
+INVOICE 70101  CUSTOMER AC0001    PAGE:   1
+ITEM              QTY     PRICE DISC        AMOUNT
+HEX BOLT M8       500     0.12       *****60.00
+HEX NUT M8        500     0.09  5%   *****42.75
+WASHER 8MM      1,000     0.03       *****30.00
+TORQUE WRENCH       2   129.90 10%   ****233.82
+DRILL BIT SET       3    45.99       ****137.97
+CARRIED FORWARD                          $504.54
+================================================
+INVOICE 70101  CUSTOMER AC0001    PAGE:   2
+ITEM              QTY     PRICE DISC        AMOUNT
+BROUGHT FORWARD                          $504.54
+SHOP RAGS          24     1.25  5%   *****28.50
+SAFETY GLASS       12     7.89       *****94.68
+GREASE GUN          1    21.99       *****21.99
+SUBTOTAL                                 $649.71
+SALES TAX 8.25%                           $53.60
+PLEASE PAY                               $703.31
+ 
+INVOICE 70102  CUSTOMER BX0420    PAGE:   1
+ITEM              QTY     PRICE DISC        AMOUNT
+BAND SAW            2 1,875.00 15%   **3,187.50
+SAW BLADE          10    24.50 20%   ****196.00
+SUBTOTAL                               $3,383.50
+SALES TAX 8.25%                          $279.14
+PLEASE PAY                             $3,662.64
+ 
+INVOICE 70103  CUSTOMER CZ0007    PAGE:   1
+ITEM              QTY     PRICE DISC        AMOUNT
+PENCIL              1     0.09       ******0.09
+SUBTOTAL                                   $0.09
+SALES TAX 8.25%                            $0.01
+PLEASE PAY                                 $0.10
+ 
+ALL INVOICES                           $4,366.05

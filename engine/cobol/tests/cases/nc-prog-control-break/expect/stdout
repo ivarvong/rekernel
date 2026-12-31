@@ -1,0 +1,15 @@
+EAST/NYC                  150    
+EAST/NYC                   25    
+  STORE NYC               175 *  
+EAST/BOS                  300    
+EAST/BOS                    1    
+  STORE BOS               301 *  
+ REGION EAST              476 ** 
+WEST/LAX                1,000    
+  STORE LAX             1,000 *  
+WEST/SEA                  700    
+WEST/SEA                   50    
+WEST/SEA                    5    
+  STORE SEA               755 *  
+ REGION WEST            1,755 ** 
+GRAND TOTAL             2,231 ***

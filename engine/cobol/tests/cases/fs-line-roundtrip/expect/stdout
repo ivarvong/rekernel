@@ -1,0 +1,10 @@
+OPEN OUTPUT [00]
+WRITE 1 [00]
+CLOSE [00]
+OPEN INPUT [00]
+01 <first line                    >
+02 <  indented by two             >
+03 <                              >
+04 <123456789012345678901234567890>
+AT END [10]
+LINES 04

@@ -1,0 +1,63 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. BREAKS.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  SALES-DATA.
+           05  FILLER  PIC X(36)
+                       VALUE "EASTNYC00150EASTNYC00025EASTBOS00300".
+           05  FILLER  PIC X(36)
+                       VALUE "EASTBOS00001WESTLAX01000WESTSEA00700".
+           05  FILLER  PIC X(24) VALUE "WESTSEA00050WESTSEA00005".
+       01  SALES REDEFINES SALES-DATA.
+           05  SALE OCCURS 8 TIMES.
+               10  REGION    PIC X(4).
+               10  STORE     PIC X(3).
+               10  AMOUNT    PIC 9(5).
+       01  HOLD-REGION       PIC X(4).
+       01  HOLD-STORE        PIC X(3).
+       01  TOTALS            COMP-3.
+           05  STORE-TOT     PIC 9(7).
+           05  REGION-TOT    PIC 9(7).
+           05  GRAND-TOT     PIC 9(7).
+       01  R                 PIC 99.
+       01  PRINT-REC.
+           05  P-LABEL       PIC X(20).
+           05  P-AMT         PIC Z,ZZZ,ZZ9.
+           05  P-STARS       PIC X(4).
+       PROCEDURE DIVISION.
+       REPORT-MAIN.
+           INITIALIZE TOTALS.
+           MOVE REGION(1) TO HOLD-REGION.
+           MOVE STORE(1) TO HOLD-STORE.
+           PERFORM DETAIL-LINE VARYING R FROM 1 BY 1 UNTIL R > 8.
+           PERFORM REGION-BREAK.
+           MOVE "GRAND TOTAL" TO P-LABEL. MOVE GRAND-TOT TO P-AMT.
+           MOVE " ***" TO P-STARS. DISPLAY PRINT-REC.
+           STOP RUN.
+       DETAIL-LINE.
+           IF REGION(R) NOT = HOLD-REGION
+               PERFORM REGION-BREAK
+           ELSE
+               IF STORE(R) NOT = HOLD-STORE PERFORM STORE-BREAK.
+           ADD AMOUNT(R) TO STORE-TOT.
+           MOVE SPACES TO P-STARS P-LABEL.
+           STRING REGION(R) "/" STORE(R) DELIMITED BY SIZE INTO P-LABEL.
+           MOVE AMOUNT(R) TO P-AMT.
+           DISPLAY PRINT-REC.
+       STORE-BREAK.
+           MOVE SPACES TO P-LABEL.
+           STRING "  STORE " HOLD-STORE DELIMITED BY SIZE INTO P-LABEL.
+           MOVE STORE-TOT TO P-AMT. MOVE " *" TO P-STARS.
+           DISPLAY PRINT-REC.
+           ADD STORE-TOT TO REGION-TOT.
+           MOVE 0 TO STORE-TOT.
+           IF R NOT > 8 MOVE STORE(R) TO HOLD-STORE.
+       REGION-BREAK.
+           PERFORM STORE-BREAK.
+           MOVE SPACES TO P-LABEL.
+           STRING " REGION " HOLD-REGION DELIMITED BY SIZE INTO P-LABEL.
+           MOVE REGION-TOT TO P-AMT. MOVE " **" TO P-STARS.
+           DISPLAY PRINT-REC.
+           ADD REGION-TOT TO GRAND-TOT.
+           MOVE 0 TO REGION-TOT.
+           IF R NOT > 8 MOVE REGION(R) TO HOLD-REGION.

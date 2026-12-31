@@ -1,0 +1,22 @@
+sum                     64.4000
+mean                     8.0500
+variance                40.0300
+deviation                6.3269
+sample deviation         6.7638
+median by hand           7.8000
+mode                     7.0000 seen 02
+sorted -004.0 +003.2 +007.0 +007.0 +008.6 +011.1 +012.5 +019.0 
+MEAN                     8.0500
+MEDIAN                   7.8000
+MAX                     19.0000
+MIN                     -4.0000
+RANGE                   23.0000
+MIDRANGE                 7.5000
+ORD-MAX                  4.0000
+ORD-MIN                  6.0000
+SUM                     64.4000
+VARIANCE                40.0300
+slope                    2.4875
+offset                   4.1005
+correlation              0.9968
+at x = 10               28.9756

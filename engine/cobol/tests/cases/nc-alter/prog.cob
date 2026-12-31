@@ -1,0 +1,25 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. ALTERED.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       77  PASS-NO    PIC 9 VALUE 0.
+       PROCEDURE DIVISION.
+       START-HERE.
+           ADD 1 TO PASS-NO.
+           DISPLAY "PASS " PASS-NO.
+       SWITCH-1.
+           GO TO FIRST-TIME.
+       FIRST-TIME.
+           DISPLAY "  FIRST TIME ONLY".
+           ALTER SWITCH-1 TO PROCEED TO LATER-TIMES.
+       LATER-TIMES.
+           DISPLAY "  EVERY TIME".
+       SWITCH-2.
+           GO TO SKIP-IT.
+       EXTRA-WORK.
+           DISPLAY "  EXTRA WORK".
+           ALTER SWITCH-2 TO SKIP-IT.
+       SKIP-IT.
+           IF PASS-NO = 2 ALTER SWITCH-2 TO EXTRA-WORK.
+           IF PASS-NO < 5 GO TO START-HERE.
+           STOP RUN.

@@ -1,0 +1,8 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. MISSMAIN.
+       PROCEDURE DIVISION.
+       MAIN.
+           DISPLAY "ABOUT TO CALL".
+           CALL "NOTTHERE".
+           DISPLAY "NOT REACHED".
+           STOP RUN.

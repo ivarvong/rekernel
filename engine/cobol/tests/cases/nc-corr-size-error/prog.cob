@@ -1,0 +1,35 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. CORRSIZE.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01  IN-REC.
+           02  P-ONE      PIC 9(2)V99 VALUE 12.55.
+           02  P-TWO      PIC 9(2)V99 VALUE 99.99.
+           02  P-THREE    PIC 9(2)V99 VALUE 1.
+       01  OUT-REC.
+           02  P-ONE      PIC 9(3)V9  VALUE 1.
+           02  P-TWO      PIC 9(2)V9  VALUE 50.
+           02  P-THREE    PIC 9(2)    VALUE 1.
+       PROCEDURE DIVISION.
+       A-1.
+           ADD CORR IN-REC TO OUT-REC ROUNDED
+               ON SIZE ERROR DISPLAY "SIZE ERROR ON ADD"
+               NOT ON SIZE ERROR DISPLAY "NO ERROR ON ADD"
+           END-ADD.
+           PERFORM A-9.
+           MOVE 10 TO P-TWO OF IN-REC.
+           ADD CORR IN-REC TO OUT-REC ROUNDED
+               ON SIZE ERROR DISPLAY "SIZE ERROR ON ADD"
+               NOT ON SIZE ERROR DISPLAY "NO ERROR ON ADD"
+           END-ADD.
+           PERFORM A-9.
+           SUBTRACT CORR IN-REC FROM OUT-REC
+               ON SIZE ERROR DISPLAY "SIZE ERROR ON SUBTRACT"
+               NOT ON SIZE ERROR DISPLAY "NO ERROR ON SUBTRACT"
+           END-SUBTRACT.
+           PERFORM A-9.
+           STOP RUN.
+       A-9.
+           DISPLAY "ONE   " P-ONE OF OUT-REC.
+           DISPLAY "TWO   " P-TWO OF OUT-REC.
+           DISPLAY "THREE " P-THREE OF OUT-REC.

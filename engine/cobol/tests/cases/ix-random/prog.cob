@@ -1,0 +1,60 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. IXRAND.
+       ENVIRONMENT DIVISION.
+       INPUT-OUTPUT SECTION.
+       FILE-CONTROL.
+           SELECT CUST-FILE ASSIGN TO "cust.idx"
+               ORGANIZATION IS INDEXED
+               ACCESS MODE IS RANDOM
+               RECORD KEY IS CUST-ID
+               FILE STATUS IS CUST-ST.
+       DATA DIVISION.
+       FILE SECTION.
+       FD  CUST-FILE.
+       01  CUST-REC.
+           05  CUST-ID       PIC X(5).
+           05  CUST-NAME     PIC X(15).
+           05  CUST-LIMIT    PIC 9(6)V99 COMP-3.
+       WORKING-STORAGE SECTION.
+       01  CUST-ST           PIC XX.
+       01  EDIT-LIMIT        PIC ZZZ,ZZ9.99.
+       PROCEDURE DIVISION.
+       MAIN-PROCEDURE.
+           OPEN OUTPUT CUST-FILE
+           DISPLAY "OPEN OUTPUT " CUST-ST
+           MOVE "C0300" TO CUST-ID
+           MOVE "THIRD CUSTOMER" TO CUST-NAME
+           MOVE 1500 TO CUST-LIMIT
+           PERFORM ADD-CUST
+           MOVE "C0100" TO CUST-ID
+           MOVE "FIRST CUSTOMER" TO CUST-NAME
+           MOVE 250.75 TO CUST-LIMIT
+           PERFORM ADD-CUST
+           MOVE "C0200" TO CUST-ID
+           MOVE "SECOND" TO CUST-NAME
+           MOVE 999999.99 TO CUST-LIMIT
+           PERFORM ADD-CUST
+           MOVE "C0100" TO CUST-ID
+           MOVE "DUPLICATE" TO CUST-NAME
+           PERFORM ADD-CUST
+           CLOSE CUST-FILE
+           OPEN INPUT CUST-FILE
+           MOVE "C0200" TO CUST-ID PERFORM FIND-CUST
+           MOVE "C0100" TO CUST-ID PERFORM FIND-CUST
+           MOVE "C0150" TO CUST-ID PERFORM FIND-CUST
+           MOVE "C0300" TO CUST-ID PERFORM FIND-CUST
+           CLOSE CUST-FILE
+           STOP RUN.
+       ADD-CUST.
+           WRITE CUST-REC
+               INVALID KEY DISPLAY "CANNOT ADD " CUST-ID " " CUST-ST
+               NOT INVALID KEY DISPLAY "ADDED " CUST-ID " " CUST-ST
+           END-WRITE.
+       FIND-CUST.
+           READ CUST-FILE
+               INVALID KEY
+                   DISPLAY "NOT FOUND " CUST-ID " " CUST-ST
+               NOT INVALID KEY
+                   MOVE CUST-LIMIT TO EDIT-LIMIT
+                   DISPLAY CUST-ID " " CUST-NAME EDIT-LIMIT
+           END-READ.

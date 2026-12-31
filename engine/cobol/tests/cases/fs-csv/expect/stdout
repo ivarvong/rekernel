@@ -1,0 +1,6 @@
+HEADER: name,units,price              
+apple       12   0.50       6.00
+pear         3   1.25       3.75
+SHORT LINE: broken     FIELDS 1
+melon     1000   2.99   2,990.00
+             7   1.00       7.00
