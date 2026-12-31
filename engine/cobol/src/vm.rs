@@ -26,7 +26,11 @@ pub struct Frame {
     links: Vec<(u32, u32)>,
     top: usize,
     ret: Option<(usize, usize, Rc<Attr>)>,
+    /// The registers of the program that called, if this one has its own
+    outer: Option<[u8; REGS]>,
 }
+/// RETURN-CODE, TALLY and the others lie from byte 64 on. Each program has its own; programs inside it share them.
+const REGS: usize = 32;
 pub struct SortFile {
     keys: Vec<SortKey>,
     order: Option<Rc<[u8; 256]>>,
@@ -61,6 +65,12 @@ pub struct Vm<'h> {
     by_name: HashMap<String, Vec<usize>>,
     text1: Rc<Attr>,
     last_status: String,
+    /// The last exception, for FUNCTION EXCEPTION-STATUS and EXCEPTION-FILE
+    pub why: &'static str,
+    last_file: Option<usize>,
+    regs: Vec<[u8; REGS]>,
+    /// The last CALL found no program
+    missing: bool,
     opening: Option<Mode>,
 }
 
@@ -72,7 +82,7 @@ impl<'h> Vm<'h> {
     pub fn new(p: Rc<Program>, host: &'h mut dyn Host) -> Vm<'h> {
         let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, u) in p.units.iter().enumerate().skip(1) {
-            by_name.entry(u.name.to_ascii_uppercase()).or_default().push(i);
+            by_name.entry(u.name.clone()).or_default().push(i);
         }
         let mut vm = Vm {
             mem: vec![0; p.mem as usize],
@@ -94,6 +104,10 @@ impl<'h> Vm<'h> {
             by_name,
             text1: Rc::new(Attr::text(1)),
             last_status: String::new(),
+            why: "",
+            last_file: None,
+            regs: vec![[0; REGS]; p.units.len()],
+            missing: false,
             opening: None,
             host,
             p,
@@ -131,11 +145,25 @@ impl<'h> Vm<'h> {
             }
         }
     }
-    fn return_code(&self) -> i32 {
+    pub fn return_code(&self) -> i32 {
         i32::from_le_bytes(self.mem[64..68].try_into().unwrap())
     }
-    fn set_return_code(&mut self, c: i32) {
+    pub fn set_return_code(&mut self, c: i32) {
         self.mem[64..68].copy_from_slice(&c.to_le_bytes());
+    }
+    fn raise(&mut self, why: &'static str) {
+        self.exc = 1;
+        self.why = why;
+    }
+    /// What EXCEPTION-FILE gives: the status and name of the last file used, "00" if the last exception isn't one of files.
+    pub fn why_file(&self) -> Vec<u8> {
+        match self.last_file {
+            Some(f) if self.why.starts_with("EC-I-O") => format!("{}{}", self.last_status, self.p.files[f].name).into_bytes(),
+            _ => b"00".to_vec(),
+        }
+    }
+    pub fn unit_name(&self, up: usize) -> String {
+        self.frames.iter().rev().nth(up).map_or(String::new(), |f| self.p.units[f.unit].name.clone())
     }
     pub fn line(&self) -> Option<(String, u32)> {
         let f = self.frames.last()?;
@@ -150,15 +178,25 @@ impl<'h> Vm<'h> {
         if self.frames.len() > 4000 {
             return fail("too many programs call each other");
         }
+        if let Some(why) = &unit.broken {
+            return fail(why);
+        }
         if !self.ready[u] || unit.initial {
             self.reset(u);
+            self.regs[u] = [0; REGS];
+        }
+        let mut outer = None;
+        if unit.parent.is_none() {
+            let now: &mut [u8; REGS] = (&mut self.mem[64..64 + REGS]).try_into().unwrap();
+            outer = Some(*now);
+            *now = self.regs[u];
         }
         let top = self.mem.len();
         let local = (top + 7) & !7;
         self.mem.resize(local, 0);
         self.mem.extend_from_slice(&unit.local);
         let mut links = vec![];
-        for (k, (slot, pass, size)) in unit.params.iter().enumerate() {
+        for (k, (slot, pass, size, any)) in unit.params.iter().enumerate() {
             links.push((*slot, self.links[*slot as usize]));
             let mut at = args.get(k).copied().flatten().map_or(0, |a| a.0 as u32);
             if *pass == Pass::Value && at != 0 {
@@ -170,6 +208,10 @@ impl<'h> Vm<'h> {
                 at = to as u32;
             }
             self.links[*slot as usize] = at;
+            if let Some(o) = any {
+                let n = args.get(k).copied().flatten().map_or(0, |a| a.1 as i32);
+                self.mem[*o as usize..*o as usize + 4].copy_from_slice(&n.to_le_bytes());
+            }
         }
         if let Some(Ref { base: Base::Link(slot), len, .. }) = &unit.returning {
             links.push((*slot, self.links[*slot as usize]));
@@ -179,12 +221,13 @@ impl<'h> Vm<'h> {
             default_fill(&a, &mut self.mem[to..to + *len as usize]);
             self.links[*slot as usize] = to as u32;
         }
-        self.frames.push(Frame { unit: u, ip: unit.begin, performs: vec![], temps: vec![0; unit.temps], local: local as u32, links, top, ret });
+        self.frames.push(Frame { unit: u, ip: unit.begin, performs: vec![], temps: vec![0; unit.temps], local: local as u32, links, top, ret, outer });
         Ok(())
     }
     fn leave(&mut self) -> R<()> {
         let u = self.frames.last().unwrap().unit;
         let unit = self.p.units[u].clone();
+        let mut code_to = None;
         if let Some((at, len, a)) = self.frames.last().unwrap().ret.clone() {
             match &unit.returning {
                 Some(r) => {
@@ -192,13 +235,23 @@ impl<'h> Vm<'h> {
                     let b = self.mem[x..x + n].to_vec();
                     mov(&r.attr, &b, &a, &mut self.mem[at..at + len]);
                 }
-                None => {
-                    let c = self.return_code();
-                    encode(&a, &Dec::int(c as i128), Round::Trunc, false, &mut self.mem[at..at + len]);
-                }
+                None => code_to = Some((a, at, len)),
             }
         }
         let f = self.frames.pop().unwrap();
+        self.exc = self.missing as u8;
+        let code = self.return_code();
+        if let Some(o) = f.outer {
+            let own = self.mem[64..64 + REGS].try_into().unwrap();
+            self.regs[u] = own;
+            self.mem[64..64 + REGS].copy_from_slice(&o);
+            if f.ret.is_none() {
+                self.set_return_code(code);
+            }
+        }
+        if let Some((a, at, len)) = code_to {
+            encode(&a, &Dec::int(code as i128), Round::Trunc, false, &mut self.mem[at..at + len]);
+        }
         for (s, a) in f.links {
             self.links[s as usize] = a;
         }
@@ -218,7 +271,7 @@ impl<'h> Vm<'h> {
         }
     }
     fn find_unit(&self, name: &str) -> Option<usize> {
-        let l = self.by_name.get(&name.trim().to_ascii_uppercase())?;
+        let l = self.by_name.get(name.trim())?;
         let me = self.frames.last().unwrap().unit;
         // A program that this one contains, then COMMON ones around, then the outer ones
         l.iter().copied().find(|&u| self.p.units[u].parent == Some(me)).or_else(|| {
@@ -236,13 +289,24 @@ impl<'h> Vm<'h> {
         let v = self.val(name)?;
         let n = String::from_utf8_lossy(&v.b).trim().to_string();
         let Some(u) = self.find_unit(&n) else {
+            let before = self.return_code();
+            if crate::routines::call(self, &n, args)? {
+                if let Some(r) = ret {
+                    let code = self.return_code();
+                    self.store_dec(Dec::int(code as i128), r)?;
+                    self.set_return_code(before);
+                }
+                return Ok(());
+            }
             if handled {
-                self.exc = 1;
+                self.raise("EC-PROGRAM-NOT-FOUND");
+                self.missing = true;
                 return Ok(());
             }
             return fail(format!("module '{n}' not found"));
         };
         self.exc = 0;
+        self.missing = false;
         let ret = match ret {
             Some(r) => {
                 let (a, l) = self.at(r)?;
@@ -460,13 +524,14 @@ impl<'h> Vm<'h> {
         match r {
             Ok(v) => Ok(Some(v)),
             Err(Stop::Size) => {
-                self.exc = 1;
+                self.raise("EC-SIZE-ZERO-DIVIDE");
                 Ok(None)
             }
             Err(e) => Err(e),
         }
     }
     fn arith(&mut self, e: &Expr, to: &[(Ref, Round, To)], strict: bool) -> R<()> {
+        self.missing &= !strict;
         self.exc = 0;
         let v = self.eval(e);
         if let Some(v) = self.size(v)? {
@@ -490,7 +555,7 @@ impl<'h> Vm<'h> {
                 if let Some(x) = self.size(x)?
                     && !encode(&r.attr, &x, *round, strict, &mut self.mem[a..a + n])
                 {
-                    self.exc = 1;
+                    self.raise("EC-SIZE-OVERFLOW");
                 }
                 bad |= self.exc;
             }
@@ -714,7 +779,7 @@ impl<'h> Vm<'h> {
             None => 1,
         };
         if p < 1 || p > n as i64 {
-            self.exc = 1;
+            self.raise("EC-OVERFLOW-STRING");
             return Ok(());
         }
         'all: for (o, by) in from {
@@ -727,7 +792,7 @@ impl<'h> Vm<'h> {
             }
             for c in t {
                 if p > n as i64 {
-                    self.exc = 1;
+                    self.raise("EC-OVERFLOW-STRING");
                     break 'all;
                 }
                 self.mem[x + p as usize - 1] = c;
@@ -747,7 +812,7 @@ impl<'h> Vm<'h> {
             None => 0,
         };
         if p < 0 || p >= s.len() as i64 {
-            self.exc = 1;
+            self.raise("EC-OVERFLOW-UNSTRING");
             return Ok(());
         }
         let mut ds = vec![];
@@ -825,7 +890,7 @@ impl<'h> Vm<'h> {
             self.store_dec(Dec::int((n + filled) as i128), r)?;
         }
         if p < s.len() {
-            self.exc = 1;
+            self.raise("EC-OVERFLOW-UNSTRING");
         }
         Ok(())
     }
@@ -1044,6 +1109,15 @@ impl<'h> Vm<'h> {
             b'1' | b'2' => 1,
             _ => 2,
         };
+        self.last_file = Some(f);
+        match s.as_bytes()[0] {
+            b'0' => {}
+            b'1' => self.why = "EC-I-O-AT-END",
+            b'2' => self.why = "EC-I-O-INVALID-KEY",
+            b'3' => self.why = "EC-I-O-PERMANENT-ERROR",
+            b'4' => self.why = "EC-I-O-LOGIC-ERROR",
+            _ => self.why = "EC-I-O-IMP",
+        }
         if let Some(r) = &d.status {
             let v = V { a: self.text1.clone(), b: s.as_bytes().to_vec() };
             self.store_v(&v, r)?;
@@ -1395,7 +1469,7 @@ impl<'h> Vm<'h> {
                 self.exc = 0;
                 let (x, y) = (self.eval(a)?, self.eval(b)?);
                 if y.is_zero() {
-                    self.exc = 1;
+                    self.raise("EC-SIZE-ZERO-DIVIDE");
                     return Ok(true);
                 }
                 let v = x.div(&y);
@@ -1404,12 +1478,12 @@ impl<'h> Vm<'h> {
                 let cut = Dec { v: v.rescale(q.0.attr.scale, Round::Trunc).0, scale: q.0.attr.scale };
                 // GnuCOBOL stores the remainder even if the quotient didn't fit
                 if !encode(&q.0.attr, &v, q.1, *strict, &mut self.mem[at..at + n]) {
-                    self.exc = 1;
+                    self.raise("EC-SIZE-OVERFLOW");
                 }
                 let rem = x.sub(&cut.mul(&y));
                 let (at, n) = self.at(r)?;
                 if !encode(&r.attr, &rem, Round::Trunc, *strict, &mut self.mem[at..at + n]) {
-                    self.exc = 1;
+                    self.raise("EC-SIZE-OVERFLOW");
                 }
             }
             Op::SetIdx(r, how, e) => {
@@ -1453,7 +1527,8 @@ impl<'h> Vm<'h> {
                 }
             }
             Op::IfExc(k, t) => {
-                if (self.exc != 0) == (*k != 0) {
+                // The phrase runs only for the case it names: an error of another kind goes to neither
+                if if *k == 0 { self.exc != 1 } else { self.exc != 0 } {
                     jump!(*t);
                 }
             }
@@ -1535,6 +1610,7 @@ impl<'h> Vm<'h> {
                 if *newline {
                     out.push(b'\n');
                 }
+                self.exc = 0;
                 if *err { self.host.err(&out) } else { self.host.out(&out) }
             }
             Op::Accept(r) => {
@@ -1832,7 +1908,7 @@ impl<'h> Vm<'h> {
                         return self.store_v(&v, r);
                     }
                     None => {
-                        self.exc = 1;
+                        self.raise("EC-IMP-ACCEPT");
                         return Ok(());
                     }
                 }

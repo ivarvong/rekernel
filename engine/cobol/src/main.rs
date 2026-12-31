@@ -13,6 +13,12 @@ impl Host for Disk {
     fn read(&mut self, name: &str) -> Option<Vec<u8>> {
         std::fs::read(name).ok()
     }
+    fn system(&mut self, command: &str) -> Option<i32> {
+        use std::io::Write;
+        use std::os::unix::process::ExitStatusExt;
+        self.out.flush().ok();
+        std::process::Command::new("sh").arg("-c").arg(command).status().ok().map(|s| s.into_raw())
+    }
     fn write(&mut self, name: &str, data: &[u8]) -> bool {
         std::fs::write(name, data).is_ok()
     }

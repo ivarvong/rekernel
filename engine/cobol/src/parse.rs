@@ -41,7 +41,7 @@ pub struct Compiler<'a> {
     pub mem: u32,
     pub links: u32,
     pub externals: HashMap<String, u32>,
-    pub ext_init: Vec<(u32, Rc<[u8]>)>,
+    pub ext_sizes: HashMap<u32, u32>,
     pub specials: HashMap<String, usize>,
     // of the program that is compiled now; nested ones start with a copy
     pub currency: u8,
@@ -94,28 +94,46 @@ pub const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("ANNUITY", 2, 2),
     ("ASIN", 1, 1),
     ("ATAN", 1, 1),
+    ("BIT-OF", 1, 1),
+    ("BIT-TO-CHAR", 1, 1),
     ("BYTE-LENGTH", 1, 1),
     ("CHAR", 1, 1),
     ("CONCATENATE", 1, 99),
+    ("COMBINED-DATETIME", 2, 2),
     ("CONCAT", 1, 99),
     ("COS", 1, 1),
+    ("CURRENCY-SYMBOL", 0, 0),
     ("CURRENT-DATE", 0, 0),
     ("DATE-OF-INTEGER", 1, 1),
     ("DATE-TO-YYYYMMDD", 1, 3),
     ("DAY-OF-INTEGER", 1, 1),
     ("DAY-TO-YYYYDDD", 1, 3),
     ("E", 0, 0),
+    ("EXCEPTION-FILE", 0, 0),
+    ("EXCEPTION-LOCATION", 0, 0),
+    ("EXCEPTION-STATEMENT", 0, 0),
+    ("EXCEPTION-STATUS", 0, 0),
     ("EXP", 1, 1),
     ("EXP10", 1, 1),
     ("FACTORIAL", 1, 1),
+    ("FORMATTED-CURRENT-DATE", 1, 1),
+    ("FORMATTED-DATE", 2, 2),
+    ("FORMATTED-DATETIME", 3, 4),
+    ("FORMATTED-TIME", 2, 3),
     ("FRACTION-PART", 1, 1),
+    ("HEX-TO-CHAR", 1, 1),
     ("HEX-OF", 1, 1),
     ("HIGHEST-ALGEBRAIC", 1, 1),
     ("INTEGER", 1, 1),
     ("INTEGER-OF-DATE", 1, 1),
     ("INTEGER-OF-DAY", 1, 1),
+    ("INTEGER-OF-FORMATTED-DATE", 2, 2),
     ("INTEGER-PART", 1, 1),
     ("LENGTH", 1, 2),
+    ("LOCALE-COMPARE", 2, 2),
+    ("LOCALE-DATE", 1, 1),
+    ("LOCALE-TIME", 1, 1),
+    ("LOCALE-TIME-FROM-SECONDS", 1, 1),
     ("LOG", 1, 1),
     ("LOG10", 1, 1),
     ("LOWER-CASE", 1, 1),
@@ -126,6 +144,12 @@ pub const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("MIDRANGE", 1, 999),
     ("MIN", 1, 999),
     ("MOD", 2, 2),
+    ("MODULE-CALLER-ID", 0, 0),
+    ("MODULE-ID", 0, 0),
+    ("MONETARY-DECIMAL-POINT", 0, 0),
+    ("MONETARY-THOUSANDS-SEPARATOR", 0, 0),
+    ("NUMERIC-DECIMAL-POINT", 0, 0),
+    ("NUMERIC-THOUSANDS-SEPARATOR", 0, 0),
     ("NUMVAL", 1, 1),
     ("NUMVAL-C", 1, 2),
     ("NUMVAL-F", 1, 1),
@@ -138,6 +162,7 @@ pub const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("RANGE", 1, 999),
     ("REM", 2, 2),
     ("REVERSE", 1, 1),
+    ("SECONDS-FROM-FORMATTED-TIME", 2, 2),
     ("SECONDS-PAST-MIDNIGHT", 0, 0),
     ("SIGN", 1, 1),
     ("SIN", 1, 1),
@@ -150,15 +175,17 @@ pub const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("TAN", 1, 1),
     ("TEST-DATE-YYYYMMDD", 1, 1),
     ("TEST-DAY-YYYYDDD", 1, 1),
+    ("TEST-FORMATTED-DATETIME", 2, 2),
     ("TEST-NUMVAL", 1, 1),
     ("TEST-NUMVAL-C", 1, 2),
+    ("TEST-NUMVAL-F", 1, 1),
     ("TRIM", 1, 1),
     ("UPPER-CASE", 1, 1),
     ("VARIANCE", 1, 999),
     ("WHEN-COMPILED", 0, 0),
     ("YEAR-TO-YYYY", 1, 3),
 ];
-const TEXT_FUNCTIONS: &[&str] = &["CHAR", "CONCATENATE", "CONCAT", "CURRENT-DATE", "HEX-OF", "LOWER-CASE", "REVERSE", "SUBSTITUTE", "SUBSTITUTE-CASE", "TRIM", "UPPER-CASE", "WHEN-COMPILED"];
+const TEXT_FUNCTIONS: &[&str] = &["BIT-OF", "BIT-TO-CHAR", "FORMATTED-CURRENT-DATE", "FORMATTED-DATE", "FORMATTED-DATETIME", "FORMATTED-TIME", "HEX-TO-CHAR", "LOCALE-DATE", "LOCALE-TIME", "LOCALE-TIME-FROM-SECONDS", "MODULE-ID", "CHAR", "CONCATENATE", "CONCAT", "CURRENT-DATE", "HEX-OF", "LOWER-CASE", "REVERSE", "SUBSTITUTE", "SUBSTITUTE-CASE", "TRIM", "UPPER-CASE", "WHEN-COMPILED"];
 
 impl<'a> Compiler<'a> {
     pub fn new(toks: &'a [Token], comma: bool) -> Compiler<'a> {
@@ -177,7 +204,7 @@ impl<'a> Compiler<'a> {
             mem: 64,
             links: 1,
             externals: HashMap::new(),
-            ext_init: vec![],
+            ext_sizes: HashMap::new(),
             specials: HashMap::new(),
             currency: b'$',
             comma,
@@ -340,7 +367,18 @@ impl<'a> Compiler<'a> {
         let mut units: Vec<Unit> = self.units.into_iter().map(|u| u.unwrap_or_default()).collect();
         // A function that stands first isn't the program
         let main = (1..units.len()).find(|&i| !units[i].is_function).unwrap_or(1);
-        units[0].init = std::mem::take(&mut self.ext_init);
+        if units[main].is_function {
+            return Err("there is no program here, only functions".into());
+        }
+        let mut seen = HashSet::new();
+        for u in units.iter().skip(1) {
+            if u.parent.is_none() && !seen.insert(&u.name) {
+                return Err(format!("there are two programs {}", u.name));
+            }
+        }
+        if !units[main].params.is_empty() {
+            return Err(format!("{} takes parameters, so it can't be the main program", units[main].name));
+        }
         Ok(Program { units: units.into_iter().map(Rc::new).collect(), files: self.files.into_iter().map(Rc::new).collect(), reports: self.reports.into_iter().map(Rc::new).collect(), mem: self.mem + 64, links: self.links, main })
     }
 
@@ -763,7 +801,10 @@ impl<'a> Compiler<'a> {
                 return self.err("LENGTH OF needs an item");
             }
             let r = self.refer()?;
-            return Ok(if r.odo.is_none() && r.refmod.is_none() { int_lit(r.len as i128) } else { Opnd::Len(r, true) });
+            return Ok(if r.odo.is_none() && r.refmod.is_none() { int_lit(r.len as i128) } else {
+                let signed = !self.items.get(r.item).is_some_and(|i| i.any);
+                Opnd::Len(r, signed)
+            });
         }
         if self.eat("ADDRESS") {
             self.need("OF")?;
@@ -821,7 +862,7 @@ impl<'a> Compiler<'a> {
     // ------------------------------------------------------------ expressions
 
     /// A sign that stands directly before a digit belongs to the number: `A -1` is two operands, `A - 1` is one.
-    fn signed_number(&self) -> bool {
+    pub fn signed_number(&self) -> bool {
         (self.sym("+") || self.sym("-")) && matches!(self.peek_at(1), Tok::Num(_)) && self.toks[self.i + 1].glued
     }
     pub fn expr(&mut self) -> Res<Expr> {
@@ -1039,8 +1080,13 @@ impl<'a> Compiler<'a> {
                 "ALPHABETIC-UPPER" => Some(Class::Upper),
                 "POSITIVE" | "NEGATIVE" | "ZERO" | "ZEROS" | "ZEROES" => {
                     self.i += 1;
-                    self.check_num(&e)?;
-                    let c = Cond::Sign(plain(e), if w == "POSITIVE" { Rel::Gt } else if w == "NEGATIVE" { Rel::Lt } else { Rel::Eq });
+                    let rel = if w == "POSITIVE" { Rel::Gt } else if w == "NEGATIVE" { Rel::Lt } else { Rel::Eq };
+                    let c = if matches!(&e, Expr::O(Opnd::Ref(r)) if !r.attr.is_num()) {
+                        Cond::Cmp(rel, e, Expr::O(Opnd::Fig(Fig::Zero))) // text is compared with zeros
+                    } else {
+                        self.check_num(&e)?;
+                        Cond::Sign(plain(e), rel)
+                    };
                     return Ok(if not { Cond::Not(Box::new(c)) } else { c });
                 }
                 "OMITTED" => {

@@ -140,7 +140,13 @@ pub fn lex(w: &[Word], comma: bool) -> Res<Vec<Token>> {
                     if run.ends_with('-') {
                         return Err(format!("line {line}: {run} is not a name"));
                     }
-                    push!(Tok::Word(run.to_ascii_uppercase()));
+                    let named = |t: &Token| matches!(&t.t, Tok::Word(w) if w == "PROGRAM-ID");
+                    let n = out.len();
+                    if n > 1 && matches!(out[n - 1].t, Tok::Dot) && named(&out[n - 2]) || n > 0 && named(&out[n - 1]) {
+                        push!(Tok::Str(run.into())); // CALL needs its capitals and small letters
+                    } else {
+                        push!(Tok::Word(run.to_ascii_uppercase()));
+                    }
                     k = e;
                     continue;
                 }

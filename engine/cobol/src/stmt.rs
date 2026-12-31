@@ -56,7 +56,14 @@ impl Compiler<'_> {
                 self.eat("OPTIONAL");
                 let r = self.refer()?;
                 let Base::Link(n) = r.base else { return self.err(&format!("{} isn't in the LINKAGE SECTION", self.name_of(&r))) };
-                self.u.params.push((n, pass, r.len));
+                if self.u.params.iter().any(|p| p.0 == n) {
+                    return self.err(&format!("{} is there twice", self.name_of(&r)));
+                }
+                if self.items[r.item].parent.is_some() {
+                    return self.err(&format!("{} is part of a record: a parameter has level 01 or 77", self.name_of(&r)));
+                }
+                let any = if self.items[r.item].any { r.odo.as_ref().map(|o| o.dep.off) } else { None };
+                self.u.params.push((n, pass, r.len, any));
             }
         }
         if self.eat("RETURNING") {
@@ -470,7 +477,7 @@ impl Compiler<'_> {
                 }
             }
             Opnd::Lit(a, _) if a.is_num() => k == Kind::Alpha,
-            Opnd::Lit(_, b) => numeric && !b.iter().any(|c| c.is_ascii_digit()) || k == Kind::Alpha && b.iter().any(|c| c.is_ascii_digit()),
+            Opnd::Lit(_, b) => k == Kind::Alpha && b.iter().any(|c| c.is_ascii_digit()),
             Opnd::Fig(Fig::Zero) => k == Kind::Alpha,
             Opnd::Fig(Fig::Space) => numeric,
             Opnd::Fig(Fig::Quote) => numeric,
@@ -648,7 +655,7 @@ impl Compiler<'_> {
                     self.emit(Op::GotoAlter(p));
                     return Ok(());
                 }
-                let mut v = vec![self.proc_ref(false)?];
+                let mut v = vec![];
                 while matches!(self.peek(), Tok::Num(_)) || matches!(self.peek(), Tok::Word(w) if !reserved(&w)) {
                     v.push(self.proc_ref(false)?);
                 }
@@ -657,6 +664,8 @@ impl Compiler<'_> {
                     let r = Expr::O(Opnd::Ref(self.refer()?));
                     self.check_num(&r)?;
                     self.emit(Op::GotoDep(v, r));
+                } else if v.is_empty() {
+                    return self.err("a paragraph name is expected");
                 } else if v.len() > 1 {
                     return self.err("GO TO with several names needs DEPENDING ON");
                 } else {
@@ -679,6 +688,11 @@ impl Compiler<'_> {
                 Tok::Word(w) => match w.as_str() {
                     "PROGRAM" | "FUNCTION" => {
                         self.i += 1;
+                        if self.eat("RETURNING") || self.eat("GIVING") {
+                            let e = self.num_expr()?;
+                            let rc = self.mk_ref(self.specials["RETURN-CODE"], vec![], None)?;
+                            self.emit(Op::Arith { e, to: vec![(rc, Round::Trunc, To::Set)], strict: false });
+                        }
                         self.emit(Op::ExitProgram);
                     }
                     "PARAGRAPH" => {
@@ -710,6 +724,17 @@ impl Compiler<'_> {
             },
             "STOP" => {
                 if self.eat("RUN") {
+                    let with = self.eat("WITH");
+                    if self.is("NORMAL") || self.is("ERROR") {
+                        let bad = self.is("ERROR");
+                        self.i += 1;
+                        self.eat("STATUS");
+                        let e = if self.operand_here() { self.num_expr()? } else { Expr::Num(crate::num::Dec::int(bad as i128)) };
+                        self.emit(Op::Stop(Some(e)));
+                        return Ok(());
+                    } else if with {
+                        return self.err("NORMAL or ERROR is expected");
+                    }
                     self.i += (self.is("RETURNING") || self.is("GIVING")) as usize;
                     let e = if self.operand_here() { Some(self.num_expr()?) } else { None };
                     self.emit(Op::Stop(e));
@@ -758,6 +783,8 @@ impl Compiler<'_> {
                     }
                 }
                 self.emit(Op::Display { what, newline, err });
+                // ON EXCEPTION after a DISPLAY belongs to it, also inside a CALL ... ON EXCEPTION
+                self.handlers(b"X")?;
                 self.eat("END-DISPLAY");
             }
             "ACCEPT" => {
@@ -895,7 +922,7 @@ impl Compiler<'_> {
                     } else if self.eat("EXTEND") {
                         mode = Some(Mode::Extend);
                     } else if self.is_name() && mode.is_some() {
-                        let f = self.file()?;
+                        let f = self.real_file()?;
                         if self.eat("WITH") || self.is("REVERSED") || self.is("NO") || self.is("LOCK") {
                             self.eat("REVERSED");
                             if self.eat("NO") {
@@ -915,7 +942,7 @@ impl Compiler<'_> {
             }
             "CLOSE" => {
                 while self.is_name() {
-                    let f = self.file()?;
+                    let f = self.real_file()?;
                     let mut lock = false;
                     loop {
                         if self.eat("WITH") || self.eat("NO") || self.eat("REWIND") || self.eat("REEL") || self.eat("UNIT") || self.eat("FOR") || self.eat("REMOVAL") {
@@ -930,11 +957,14 @@ impl Compiler<'_> {
                 }
             }
             "READ" => {
-                let f = self.file()?;
+                let f = self.real_file()?;
                 let mut next = 0;
                 if self.eat("NEXT") {
                     next = 1;
                 } else if self.eat("PREVIOUS") {
+                    if matches!(self.files[f].org, Org::Seq | Org::Line) {
+                        return self.err("READ PREVIOUS needs an indexed or relative file");
+                    }
                     next = -1;
                 }
                 self.eat("RECORD");
@@ -961,6 +991,9 @@ impl Compiler<'_> {
             "WRITE" => {
                 let rec = self.record()?;
                 let f = self.items[rec.item].file.unwrap();
+                if self.files[f].sort {
+                    return self.err(&format!("{} is a sort file", self.files[f].name));
+                }
                 let from = if self.eat("FROM") { Some(self.opnd()?) } else { None };
                 let mut adv = None;
                 if self.is("BEFORE") || self.is("AFTER") {
@@ -974,6 +1007,7 @@ impl Compiler<'_> {
                         Advance::Page
                     } else {
                         let o = self.opnd()?;
+                        self.check_num(&Expr::O(o.clone()))?;
                         self.i += (self.is("LINE") || self.is("LINES")) as usize;
                         Advance::Lines(o)
                     };
@@ -985,6 +1019,9 @@ impl Compiler<'_> {
             "REWRITE" => {
                 let rec = self.record()?;
                 let f = self.items[rec.item].file.unwrap();
+                if self.files[f].sort {
+                    return self.err(&format!("{} is a sort file", self.files[f].name));
+                }
                 let from = if self.eat("FROM") { Some(self.opnd()?) } else { None };
                 self.lock_phrase();
                 self.emit(Op::Rewrite { file: f, rec, from });
@@ -993,20 +1030,23 @@ impl Compiler<'_> {
             "DELETE" => {
                 if self.eat("FILE") {
                     while self.is_name() {
-                        let f = self.file()?;
+                        let f = self.real_file()?;
                         self.emit(Op::DeleteFile(f));
                         self.emit(Op::IoCheck { file: f, handled: false });
                     }
                     self.eat("END-DELETE");
                     return Ok(());
                 }
-                let f = self.file()?;
+                let f = self.real_file()?;
                 self.eat("RECORD");
+                if self.files[f].org == Org::Line {
+                    return self.err("DELETE needs an indexed or relative file");
+                }
                 self.emit(Op::Delete(f));
                 self.io_end(f, b"I", "END-DELETE")?;
             }
             "START" => {
-                let f = self.file()?;
+                let f = self.real_file()?;
                 let (mut rel, mut key, mut first) = (Rel::Eq, None, 0);
                 if self.eat("FIRST") {
                     first = 1;
@@ -1020,17 +1060,23 @@ impl Compiler<'_> {
                     let k = self.refer()?;
                     key = Some(self.key_of(f, &k)?);
                 }
+                if self.files[f].access == Access::Random {
+                    return self.err("START needs ACCESS SEQUENTIAL or DYNAMIC");
+                }
                 self.emit(Op::Start { file: f, rel, key, first });
                 self.io_end(f, b"I", "END-START")?;
             }
             "UNLOCK" => {
-                self.file()?;
+                self.real_file()?;
                 self.i += (self.is("RECORD") || self.is("RECORDS")) as usize;
             }
             "SORT" | "MERGE" => self.sort(v == "MERGE")?,
             "RELEASE" => {
                 let rec = self.record()?;
                 let f = self.items[rec.item].file.unwrap();
+                if !self.files[f].sort {
+                    return self.err(&format!("{} isn't a sort file", self.files[f].name));
+                }
                 let from = if self.eat("FROM") { Some(self.opnd()?) } else { None };
                 self.emit(Op::Release { file: f, rec, from });
             }
@@ -1075,10 +1121,22 @@ impl Compiler<'_> {
     }
     fn io_end(&mut self, f: usize, kinds: &[u8], end: &str) -> Res<()> {
         let at = self.emit(Op::IoCheck { file: f, handled: false });
+        if matches!(self.files[f].org, Org::Seq | Org::Line) && matches!(self.phrase(), Some((_, b'I', _))) && kinds.contains(&b'I') {
+            return self.err("INVALID KEY needs an indexed or relative file");
+        }
         let (_, plain) = self.handlers(kinds)?;
         self.u.ops[at] = Op::IoCheck { file: f, handled: plain };
         self.eat(end);
         Ok(())
+    }
+    /// A file for OPEN, READ and the others: not one that only SORT uses.
+    fn real_file(&mut self) -> Res<usize> {
+        let f = self.file()?;
+        if self.files[f].sort {
+            self.i -= 1;
+            return self.err(&format!("{} is a sort file", self.files[f].name));
+        }
+        Ok(f)
     }
     fn file(&mut self) -> Res<usize> {
         let w = self.word()?;
@@ -1476,7 +1534,13 @@ impl Compiler<'_> {
 
     fn set(&mut self) -> Res<()> {
         loop {
-            if self.eat("ADDRESS") {
+            if self.eat("ENVIRONMENT") {
+                let name = self.opnd()?;
+                self.need("TO")?;
+                let v = self.opnd()?;
+                self.emit(Op::SetEnv(name, true));
+                self.emit(Op::SetEnv(v, false));
+            } else if self.eat("ADDRESS") {
                 self.need("OF")?;
                 let r = self.refer()?;
                 let Base::Link(n) = r.base else { return self.err("only the address of a LINKAGE item can be set") };
@@ -1836,8 +1900,25 @@ impl Compiler<'_> {
                     pass = Pass::Value;
                 } else if self.eat("OMITTED") {
                     args.push(Arg { pass, what: None });
-                } else if self.operand_here() {
-                    let what = self.opnd()?;
+                } else if self.operand_here() && !(matches!(self.peek(), Tok::Sym(_)) && !self.signed_number()) {
+                    let length = self.is("LENGTH");
+                    let mut what = self.opnd()?;
+                    if length && let Opnd::Lit(a, b) = &what {
+                        // LENGTH OF goes as a binary number of four bytes
+                        let n = crate::field::decode(a, b).to_i64() as i32;
+                        what = Opnd::Lit(Rc::new(Attr { kind: Kind::Native, digits: 9, signed: true, ..Attr::text(4) }), n.to_le_bytes().to_vec().into());
+                    }
+                    if pass != Pass::Value
+                        && let Opnd::Lit(a, b) = &what
+                        && a.is_num()
+                        && !length
+                    {
+                        // A number goes as a binary one, without its point, in four bytes if it fits
+                        let n = crate::field::decode(a, b);
+                        let n = crate::num::Dec { scale: 0, ..n }.to_i64();
+                        let size = if (i32::MIN as i64..u32::MAX as i64).contains(&n) { 4 } else { 8 };
+                        what = Opnd::Lit(Rc::new(Attr { kind: Kind::Native, digits: 9, signed: true, ..Attr::text(size) }), n.to_le_bytes()[..size].to_vec().into());
+                    }
                     args.push(Arg { pass, what: Some(what) });
                 } else {
                     break;
@@ -1846,7 +1927,11 @@ impl Compiler<'_> {
         }
         let ret = if self.eat("RETURNING") || self.eat("GIVING") {
             self.eat("INTO");
-            Some(self.refer()?)
+            let r = self.refer()?;
+            if !(r.attr.is_num() || r.attr.kind == Kind::Pointer) || r.refmod.is_some() {
+                return self.err(&format!("{} can't take a RETURN-CODE", self.name_of(&r)));
+            }
+            Some(r)
         } else {
             None
         };

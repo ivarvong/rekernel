@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The intrinsic functions.
 use crate::Stop;
+use crate::dates::{self, Moment};
 use crate::field::*;
 use crate::ir::*;
 use crate::num::{Dec, Int, Round, fun};
@@ -123,6 +124,51 @@ fn test_numval(b: &[u8], c: bool) -> i128 {
     }
     skip(&mut i);
     if i < n { i as i128 + 1 } else { 0 }
+}
+
+/// Like TEST-NUMVAL, for a number with an exponent, which needs its own sign: 1.5E+3.
+fn test_numval_f(b: &[u8]) -> i128 {
+    let b = b.trim_ascii_end();
+    let mut i = 0;
+    let at = |i: usize| b.get(i).copied().unwrap_or(0);
+    let skip = |i: &mut usize| {
+        while at(*i) == b' ' {
+            *i += 1;
+        }
+    };
+    skip(&mut i);
+    if matches!(at(i), b'+' | b'-') {
+        i += 1;
+        skip(&mut i);
+    }
+    let (mut digits, mut point) = (0, false);
+    while at(i).is_ascii_digit() || at(i) == b'.' && !point {
+        point |= at(i) == b'.';
+        digits += at(i).is_ascii_digit() as u32;
+        i += 1;
+    }
+    if digits == 0 {
+        return i.max(b.is_empty() as usize) as i128 + 1;
+    }
+    skip(&mut i);
+    if at(i) == b'E' || at(i) == b'e' {
+        i += 1;
+        skip(&mut i);
+        if !matches!(at(i), b'+' | b'-') {
+            return i as i128 + 1;
+        }
+        i += 1;
+        skip(&mut i);
+        let from = i;
+        while at(i).is_ascii_digit() && i < from + 4 {
+            i += 1;
+        }
+        if i == from {
+            return i as i128 + 1;
+        }
+        skip(&mut i);
+    }
+    if i < b.len() { i as i128 + 1 } else { 0 }
 }
 
 fn text(b: Vec<u8>) -> V {
@@ -401,6 +447,74 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
         }
         "VARIANCE" => Ok(number(if v.len() == 1 { Dec::int(0) } else { variance() })),
         "STANDARD-DEVIATION" => Ok(number(if v.len() == 1 { Dec::int(0) } else { fun::sqrt(&variance()) })),
+        "TEST-NUMVAL-F" => n(test_numval_f(&bytes(0))),
+        "BIT-OF" => Ok(text(v[0].b.iter().flat_map(|c| format!("{c:08b}").into_bytes()).collect())),
+        "BIT-TO-CHAR" | "HEX-TO-CHAR" => {
+            let (per, base) = if f.name == "BIT-TO-CHAR" { (8, 2) } else { (2, 16) };
+            Ok(text(v[0].b.chunks(per).map(|c| u8::from_str_radix(&String::from_utf8_lossy(c), base).unwrap_or(0)).collect()))
+        }
+        "FORMATTED-DATE" | "FORMATTED-TIME" | "FORMATTED-DATETIME" | "FORMATTED-CURRENT-DATE" => {
+            let mut t = Moment::default();
+            let mut k = 1;
+            if f.name == "FORMATTED-CURRENT-DATE" {
+                let now = vm.host.now();
+                t = Moment { day: days_of(now.year, now.month, now.day), second: (now.hour * 3600 + now.minute * 60 + now.second) as i64, frac: now.hundredths as i64 * 10_000_000, offset: now.offset as i64 };
+            }
+            if f.name.starts_with("FORMATTED-DATE") {
+                t.day = dec(k).to_i64();
+                k += 1;
+            }
+            if f.name.ends_with("TIME") {
+                let s = dec(k);
+                t.second = s.to_i64();
+                t.frac = s.sub(&Dec::int(t.second as i128)).mul(&Dec::int(1_000_000_000)).to_i64();
+                if v.len() > k + 1 {
+                    t.offset = dec(k + 1).to_i64();
+                }
+            }
+            match dates::format(&v[0].b, t) {
+                Some(b) => Ok(text(b)),
+                None => Ok(text(vec![b' '; v[0].b.len()])),
+            }
+        }
+        "INTEGER-OF-FORMATTED-DATE" => n(dates::parse(&v[0].b, &v[1].b).map_or(0, |t| t.day as i128)),
+        "TEST-FORMATTED-DATETIME" => n(dates::parse(&v[0].b, &v[1].b).err().unwrap_or(0) as i128),
+        "SECONDS-FROM-FORMATTED-TIME" => {
+            let t = dates::parse(&v[0].b, &v[1].b).unwrap_or_default();
+            let places = v[0].b.iter().position(|c| matches!(c, b'.' | b',')).map_or(0, |p| v[0].b[p + 1..].iter().take_while(|c| **c == b's').count() as u32);
+            Ok(number(Dec::new(t.second as i128 * 10i128.pow(places) + (t.frac / 10i64.pow(9 - places)) as i128, places as i32)))
+        }
+        "COMBINED-DATETIME" => Ok(number(dec(0).add(&dec(1).mul(&Dec::new(1, 5))))),
+        // The locale is always "C"
+        "LOCALE-DATE" => {
+            let s = bytes(0);
+            Ok(text(if s.len() >= 8 { [&s[4..6], b"/", &s[6..8], b"/", &s[2..4]].concat() } else { vec![b' '] }))
+        }
+        "LOCALE-TIME" => {
+            let s = bytes(0);
+            Ok(text(if s.len() >= 6 { [&s[0..2], b":", &s[2..4], b":", &s[4..6]].concat() } else { vec![b' '] }))
+        }
+        "LOCALE-TIME-FROM-SECONDS" => {
+            let s = dec(0).to_i64();
+            Ok(text(format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60).into_bytes()))
+        }
+        "LOCALE-COMPARE" => Ok(text(
+            match v[0].b.trim_ascii_end().cmp(v[1].b.trim_ascii_end()) {
+                Ordering::Less => b"<",
+                Ordering::Equal => b"=",
+                Ordering::Greater => b">",
+            }
+            .to_vec(),
+        )),
+        "NUMERIC-DECIMAL-POINT" => Ok(text(b".".to_vec())),
+        "MONETARY-DECIMAL-POINT" | "MONETARY-THOUSANDS-SEPARATOR" | "NUMERIC-THOUSANDS-SEPARATOR" | "CURRENCY-SYMBOL" => Ok(text(vec![])),
+        "MODULE-ID" => Ok(text(vm.unit_name(0).into_bytes())),
+        "MODULE-CALLER-ID" => Ok(text(vm.unit_name(1).into_bytes())),
+        "EXCEPTION-STATUS" => Ok(text(if vm.why.is_empty() { vec![b' '; 31] } else { format!("{:<31}", vm.why).into_bytes() })),
+        // GnuCOBOL knows the statement and the place only when it compiles with -debug
+        "EXCEPTION-STATEMENT" => Ok(text(vec![b' '; 31])),
+        "EXCEPTION-LOCATION" => Ok(text(if vm.why.is_empty() { b" ".to_vec() } else { format!("{}; ; 0", vm.unit_name(0)).into_bytes() })),
+        "EXCEPTION-FILE" => Ok(text(vm.why_file())),
         "RANDOM" => {
             if !v.is_empty() {
                 vm.random = dec(0).to_i64() as u64 ^ 0x9e37_79b9_7f4a_7c15;

@@ -278,6 +278,7 @@ pub struct FileDef {
     pub access: Access,
     pub assign: Option<Opnd>,
     pub optional: bool,
+    pub sort: bool, // an SD
     pub print: bool,
     pub term: bool, // the terminal
     pub status: Option<Ref>,
@@ -306,7 +307,8 @@ pub struct Unit {
     pub ops: Vec<Op>,
     pub lines: Vec<u32>,
     pub procs: Vec<Proc>,
-    pub params: Vec<(u32, Pass, u32)>, // link slot, how, size
+    pub params: Vec<(u32, Pass, u32, Option<u32>)>, // link slot, how, size, where the length goes for ANY LENGTH
+    pub broken: Option<String>, // why it can't run
     pub returning: Option<Ref>,
     pub init: Vec<(u32, Rc<[u8]>)>,
     pub local: Vec<u8>,

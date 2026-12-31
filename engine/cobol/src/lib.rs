@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! A COBOL compiler and the machine that runs what it makes. It asks a `Host` for everything outside: files, the terminal, the time.
 pub mod data;
+pub mod dates;
 pub mod field;
 pub mod files;
 pub mod func;
@@ -10,6 +11,7 @@ pub mod num;
 pub mod parse;
 pub mod pre;
 pub mod rep;
+pub mod routines;
 pub mod stmt;
 pub mod vm;
 pub mod vmrep;
@@ -44,6 +46,10 @@ pub trait Host {
         None
     }
     fn set_env(&mut self, _name: &str, _value: &str) {}
+    /// CALL "SYSTEM": runs a command and gives its exit status, where the host has a shell
+    fn system(&mut self, _command: &str) -> Option<i32> {
+        None
+    }
     fn trace(&mut self, _what: &str) {}
 }
 

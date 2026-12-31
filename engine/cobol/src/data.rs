@@ -54,6 +54,7 @@ pub struct Item {
     pub constant: Option<Opnd>,
     pub global: bool,
     pub external: bool,
+    pub any: bool, // ANY LENGTH: odo holds the length
     pub file: Option<usize>,
     pub report: Option<usize>,
     pub unit: usize,
@@ -85,6 +86,7 @@ impl Item {
             constant: None,
             global: false,
             external: false,
+            any: false,
             file: None,
             report: None,
             unit,
@@ -122,11 +124,22 @@ impl Compiler<'_> {
     // ------------------------------------------------------------ environment
 
     pub fn environment(&mut self) -> Res<()> {
+        let (mut config, mut io) = (false, false);
         loop {
             if self.is("DATA") || self.is("PROCEDURE") || self.at_unit_end() {
                 return Ok(());
             }
+            if matches!(self.peek(), Tok::Word(w) if matches!(w.as_str(), "SOURCE-COMPUTER" | "OBJECT-COMPUTER" | "SPECIAL-NAMES" | "REPOSITORY")) && (!config || io) {
+                return self.err(&format!("{} belongs in the CONFIGURATION SECTION", self.show()));
+            }
+            if matches!(self.peek(), Tok::Word(w) if matches!(w.as_str(), "FILE-CONTROL" | "I-O-CONTROL")) && !io {
+                return self.err(&format!("{} belongs in the INPUT-OUTPUT SECTION", self.show()));
+            }
             if self.eat("CONFIGURATION") {
+                if config || io {
+                    return self.err("CONFIGURATION SECTION is too late here");
+                }
+                config = true;
                 self.need("SECTION")?;
                 self.dot()?;
             } else if self.eat("SOURCE-COMPUTER") || self.eat("I-O-CONTROL") {
@@ -172,6 +185,7 @@ impl Compiler<'_> {
                 }
                 self.eat_dot();
             } else if self.eat("INPUT-OUTPUT") {
+                io = true;
                 self.need("SECTION")?;
                 self.dot()?;
             } else if self.eat("FILE-CONTROL") {
@@ -453,6 +467,7 @@ impl Compiler<'_> {
                     }
                     self.eat("KEY");
                     self.eat("IS");
+                    f.record_key = true;
                     f.key = Some(self.name_q()?);
                 }
                 "ALTERNATE" => {
@@ -497,6 +512,9 @@ impl Compiler<'_> {
         if f.print {
             f.org = Some(Org::Line);
         }
+        if f.assign.is_none() && !f.device {
+            return self.err(&format!("{name} has no ASSIGN"));
+        }
         if f.assign.is_none() {
             f.assign = Some((name.clone(), false));
         }
@@ -510,9 +528,20 @@ impl Compiler<'_> {
     // ------------------------------------------------------------ data
 
     pub fn data_division(&mut self) -> Res<()> {
+        let mut rank = 0;
         loop {
             if self.is("PROCEDURE") || self.at_unit_end() {
                 break;
+            }
+            // The sections have their order, and each comes once
+            let order = ["FILE", "WORKING-STORAGE", "LOCAL-STORAGE", "LINKAGE", "REPORT"];
+            if let Tok::Word(w) = self.peek()
+                && let Some(k) = order.iter().position(|o| *o == w)
+            {
+                if k < rank {
+                    return self.err(&format!("{w} SECTION is too late here"));
+                }
+                rank = k + 1;
             }
             if self.eat("FILE") {
                 self.need("SECTION")?;
@@ -707,6 +736,7 @@ impl Compiler<'_> {
             access: sel.access.unwrap_or(Access::Seq),
             assign: None,
             optional: sel.optional,
+            sort,
             print: sel.print,
             term: sel.term,
             status: None,
@@ -980,6 +1010,13 @@ impl Compiler<'_> {
                     }
                     it.occurs = Some(o);
                 }
+                "ANY" => {
+                    self.need("LENGTH")?;
+                    if it.level != 1 && it.level != 77 {
+                        return self.err("ANY LENGTH belongs to a parameter");
+                    }
+                    it.any = true;
+                }
                 "VALUE" | "VALUES" => {
                     self.i += (self.is("IS") || self.is("ARE")) as usize;
                     let v = self.literal()?;
@@ -1218,7 +1255,10 @@ impl Compiler<'_> {
 
     fn place(&mut self, id: usize, base: Base, file: Option<usize>) -> Res<()> {
         self.layout(id, 0, &[], base)?;
-        let it = &self.items[id];
+        let it = self.items[id].clone();
+        if it.any && !matches!(base, Base::Link(_)) {
+            return Err(format!("line {}: {}: ANY LENGTH belongs to a parameter", it.line, it.name));
+        }
         let total = it.size * it.occurs.as_ref().map_or(1, |o| o.max);
         if let Some(r) = it.redefines {
             let (o, b) = (self.items[r].off, self.items[r].base);
@@ -1253,11 +1293,13 @@ impl Compiler<'_> {
                 if let Some(n) = external {
                     self.externals.insert(n, at);
                     if fresh {
-                        let mut b = vec![0; total as usize];
+                        // Zero bytes: GnuCOBOL ignores its VALUE
                         self.shift(id, at, base);
-                        self.fill(id, 0, at, &mut b, true)?;
-                        self.ext_init.push((at, b.into()));
+                        self.ext_sizes.insert(at, total);
                     } else {
+                        if self.ext_sizes.get(&at).is_some_and(|s| *s < total) {
+                            self.u.broken = Some(format!("EXTERNAL item {} is longer here than where it was first", it.name));
+                        }
                         self.shift(id, at, base);
                     }
                     return Ok(());
@@ -1279,6 +1321,14 @@ impl Compiler<'_> {
                 let slot = self.links;
                 self.links += 1;
                 self.shift(id, 0, Base::Link(slot));
+                if it.any {
+                    if it.attr.is_num() || it.size != 1 {
+                        return Err(format!("line {}: {}: ANY LENGTH goes with PIC X", it.line, it.name));
+                    }
+                    let n = self.special("", Attr { kind: Kind::Native, digits: 9, signed: true, ..Attr::text(4) });
+                    let dep = self.mk_ref(n, vec![], None)?;
+                    self.items[id].odo = Some(Rc::new(Odo { dep, min: 0, max: u32::MAX, stride: 1, fixed: 0 }));
+                }
             }
         }
         Ok(())
@@ -1301,6 +1351,9 @@ impl Compiler<'_> {
         let times = it.occurs.as_ref().map_or(1, |o| o.max);
         let from = (it.off + plus - at) as usize;
         let size = it.size as usize;
+        if times == 0 {
+            return Ok(());
+        }
         if times > 1 {
             // One, and copies of it
             let mut one = it.clone();
@@ -1392,7 +1445,11 @@ impl Compiler<'_> {
                 c.mk_ref(i, vec![], None)
             };
             if let Some(q) = &info.sel.status {
-                d.status = Some(what(self, q)?);
+                let r = what(self, q)?;
+                if r.len != 2 || !matches!(r.attr.kind, Kind::Group | Kind::Alnum | Kind::Num) || r.attr.scale != 0 {
+                    return Err(format!("line {}: the FILE STATUS of {} needs two characters", info.sel.line, d.name));
+                }
+                d.status = Some(r);
             }
             if let Some(q) = &info.sel.key {
                 d.key = Some(what(self, q)?);
@@ -1406,8 +1463,25 @@ impl Compiler<'_> {
             if d.org == Org::Rel && d.key.is_none() && d.access != Access::Seq {
                 return Err(format!("line {}: {} has no RELATIVE KEY", info.sel.line, d.name));
             }
+            if d.key.is_some() && (d.org == Org::Idx) != info.sel.record_key || matches!(d.org, Org::Seq | Org::Line) && (d.key.is_some() || !info.sel.alts.is_empty() || d.access != Access::Seq) {
+                return Err(format!("line {}: the keys or the ACCESS of {} don't fit its ORGANIZATION", info.sel.line, d.name));
+            }
+            if d.org == Org::Rel
+                && let Some(k) = &d.key
+            {
+                if !k.attr.is_num() || k.attr.signed || k.attr.scale != 0 {
+                    return Err(format!("line {}: the RELATIVE KEY of {} isn't a whole number without a sign", info.sel.line, d.name));
+                }
+                if self.items[k.item].file == Some(f) {
+                    return Err(format!("line {}: the RELATIVE KEY of {} is in its own record", info.sel.line, d.name));
+                }
+            }
             for (q, dup) in &info.sel.alts {
-                d.alts.push((what(self, q)?, *dup));
+                let k = what(self, q)?;
+                if self.items[k.item].file != Some(f) {
+                    return Err(format!("line {}: an ALTERNATE KEY of {} isn't in its record", info.sel.line, d.name));
+                }
+                d.alts.push((k, *dup));
             }
             if let Some(q) = &info.varying {
                 d.varying = Some(what(self, q)?);
@@ -1454,6 +1528,7 @@ pub struct Select {
     pub accessed: bool,
     pub status: Option<NameQ>,
     pub key: Option<NameQ>,
+    pub record_key: bool,
     pub alts: Vec<(NameQ, bool)>,
     pub line: u32,
 }
