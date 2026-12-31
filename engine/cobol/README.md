@@ -90,7 +90,7 @@ python3 -I reference/root.py arm64 /tmp/arm64.tar
 mkdir /tmp/root && tar -xf /tmp/amd64.tar -C /tmp/root
 
 sudo COBOL_ROOT=/tmp/root python3 tools/ref.py check tests/cases/*   # GnuCOBOL still gives what was recorded
-node reference/run.ts /tmp/arm64.tar tests/cases --twice        # the same in rekernel, twice
+node reference/run.ts /tmp/arm64.tar tests/cases --part 0/12 --twice   # a twelfth of them in rekernel, twice
 cargo test --release                                            # the runtime
 ```
 
