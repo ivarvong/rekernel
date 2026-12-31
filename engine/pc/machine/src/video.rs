@@ -61,7 +61,7 @@ impl Cpu {
         if text { self.load_font(ROM as u32 + font as u32, 256, 0, 0, height); }
         let columns = match mode { 0 | 1 | 4 | 5 | 0x0d | 0x13 => 40, _ => 80 }; let rows = match mode { 0x11 | 0x12 => 30, _ => 25 };
         let page = match mode { 0 | 1 => 0x800, 2 | 3 | 7 => 0x1000, 4..=6 => 0x4000, 0x0d => 0x2000, 0x0e => 0x4000, 0x0f | 0x10 => 0x8000, 0x11 | 0x12 => 0xa000, _ => 0xffff & 0x2000 };
-        self.b8s(0x49, mode); self.b16s(0x4a, columns); self.b16s(0x4c, page); self.b16s(0x4e, 0); for i in 0..8 { self.b16s(0x50 + 2 * i, 0); } self.b16s(0x60, if text { if height == 8 { 0x0607 } else if height == 14 { 0x0b0c } else { 0x0d0e } } else { 0 }); self.b8s(0x62, 0); self.b16s(0x63, if t.misc & 1 != 0 { 0x3d4 } else { 0x3b4 });
+        self.b8s(0x49, mode); self.b16s(0x4a, columns); self.b16s(0x4c, page); self.b16s(0x4e, 0); for i in 0..8 { self.b16s(0x50 + 2 * i, 0); } self.b16s(0x60, if text { 0x0607 } else { 0 }); self.b8s(0x62, 0); self.b16s(0x63, if t.misc & 1 != 0 { 0x3d4 } else { 0x3b4 });
         self.b8s(0x65, [0x2c, 0x28, 0x2d, 0x29, 0x2a, 0x2e, 0x1e, 0x29].get(mode as usize).copied().unwrap_or(0x29)); self.b8s(0x66, if mode == 6 { 0x3f } else { 0x30 }); self.b8s(0x84, rows - 1); self.b16s(0x85, height); let e = 0x60 | (keep as u8) << 7; self.b8s(0x87, e); self.b8s(0x88, 0xf9); self.b8s(0x8a, 8);
         self.vector(0x43, 0xf000, font); self.vector(0x1f, 0xf000, FONT8 + 1024);
     }

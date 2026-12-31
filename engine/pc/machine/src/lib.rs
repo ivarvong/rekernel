@@ -60,6 +60,7 @@ mod exports {
     /// 0 to 7: EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI. 8: IP. 9: flags. 10 to 15: ES, CS, SS, DS, FS, GS.
     #[no_mangle] pub extern "C" fn reg(i: usize) -> u32 { let c = m(); match i { 0..=7 => c.r[i], 8 => c.ip, 9 => c.flags(), _ => c.s[(i - 10) % 6] as u32 } }
     /// For the tests of the tests: the nth request to a disk takes a nanosecond longer.
+    #[no_mangle] pub extern "C" fn requests() -> u64 { m().bus.requests }
     #[no_mangle] pub extern "C" fn plant(n: u64) { m().bus.plant = n; }
     #[allow(static_mut_refs)] #[no_mangle] pub extern "C" fn why() -> usize { unsafe { OUT = m().stop.clone().unwrap_or_default().into_bytes(); OUT.len() } }
 }

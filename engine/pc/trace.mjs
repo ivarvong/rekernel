@@ -34,8 +34,13 @@ export class Watch {
 		const r = { AX: e.ax, BX: e.bx, CX: e.cx, DX: e.dx, SI: e.si, DI: e.di, DS: e.ds, ES: e.es }, half = { AL: e.ax & 255, AH: e.ax >> 8, BL: e.bx & 255, DL: e.dx & 255 };
 		return f.split(" ").filter(Boolean).map((k) => /^\d$/.test(k) ? (e.data[k]?.length || k === "0" ? quote(e.data[k] ?? Buffer.alloc(0)) : "") : k === "c" ? (e.carry ? "failed" : "") : k === "f" ? (e.data[0] ? fcb(e.data[0]) : "") : k === "d" ? (e.data[0] && !e.carry ? quote(e.data[0].subarray(30).subarray(0, (e.data[0].subarray(30).indexOf(0) + 1 || 14) - 1)) : "") : k === "ZF" ? (e.zero ? "none" : "") : k in half ? `${k}=${h2(half[k])}` : k.includes(":") ? `${k}=${k.split(":").map((x) => h4(r[x])).join(":")}` : `${k}=${h4(r[k])}`).filter(Boolean).join(" ");
 	}
-	/** A line for each event. A call that comes back at once is one line, and one with others inside is two. */
-	*lines() {
+	/** A line for each event. A call that comes back at once is one line, and one with others inside is two. The same call many times in a row, as when a program waits for a key, is one line that ends in the number. */
+	*lines(last) {
+		for (const l of this.all()) { const what = l.slice(13); if (what === this.what) { this.times++; continue; } yield* this.rest(); this.what = what; this.times = 1; yield l; }
+		if (last) yield* this.rest();
+	}
+	*rest() { if (this.times > 1) yield `${"".padStart(12)} … ${this.times} times in all`; this.times = 0; }
+	*all() {
 		let held = null; const flush = function* () { if (held) { yield held.line; held = null; } };
 		for (const e of this.events()) {
 			const at = `${(e.time / 1e6).toFixed(4).padStart(12)} ${h4(e.cs)}:${h4(e.ip)} ${"  ".repeat(e.depth)}`;

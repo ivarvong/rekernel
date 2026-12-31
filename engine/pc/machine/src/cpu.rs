@@ -268,11 +268,12 @@ impl Cpu {
 
     /// Runs until the time `until`, or until the machine stops.
     pub fn run(&mut self, until: u64) {
-        self.until = until; self.deadline = 0;
+        if self.stop.is_some() { return; } self.until = until; self.deadline = 0;
         while self.stop.is_none() {
-            if self.icount >= self.deadline && !self.look() { return; }
+            if self.icount >= self.deadline && !self.look() { break; }
             self.step();
         }
+        self.until = 0; self.deadline = 0; // so that two runs are equal in every byte, whatever pieces they were run in
     }
     /// Brings the devices up to date, delivers an interrupt if one waits, and says when to look again. False if run() is over.
     #[cold] #[inline(never)] fn look(&mut self) -> bool {
@@ -502,7 +503,7 @@ impl Cpu {
         self.trace_call(v); self.interrupt(v, ip)
     }
     #[inline(always)] fn returned(&mut self) { if self.trace.open() { self.trace_return(); } }
-    #[inline(always)] fn port_in<const B: u32>(&mut self, p: u32) -> u32 { self.bus.now = self.time(); let v = self.bus.port_in::<B>(p as u16); if self.trace.ports & 1 != 0 { self.trace.port(false, p as u16, B, v, self.bus.now, self.s[CS], self.start as u16); } v }
+    #[inline(always)] fn port_in<const B: u32>(&mut self, p: u32) -> u32 { self.bus.now = self.time(); let v = self.bus.port_in::<B>(p as u16); if p == 0x60 { self.deadline = 0; } if self.trace.ports & 1 != 0 { self.trace.port(false, p as u16, B, v, self.bus.now, self.s[CS], self.start as u16); } v }
     #[inline(always)] fn port_out<const B: u32>(&mut self, p: u32, v: u32) { self.bus.now = self.time(); if self.trace.ports & 2 != 0 { self.trace.port(true, p as u16, B, v, self.bus.now, self.s[CS], self.start as u16); } self.bus.port_out::<B>(p as u16, v); self.deadline = 0; }
 
     /// The string instructions, with REP. A long one can be interrupted between two elements, as on the processor: then it starts again with what is left.
@@ -527,7 +528,7 @@ impl Cpu {
             self.r[CX] = self.r[CX] & !wide | self.r[CX].wrapping_sub(1) & wide;
             if compares && (self.fz == 0) != (rep == 0xf3) { return Ok(()); }
             if self.r[CX] & wide == 0 { return Ok(()); }
-            self.icount += 1; if self.icount >= self.deadline { return Err(AGAIN); }
+            if self.icount + 1 >= self.deadline { return Err(AGAIN); } self.icount += 1; // starting again counts as the next element, so a look at the devices costs nothing
         }
     }
 

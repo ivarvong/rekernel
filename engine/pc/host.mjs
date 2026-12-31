@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The host side of the PC: a WebAssembly module that imports nothing.
 import fs from "node:fs"; import path from "node:path"; import zlib from "node:zlib"; import { createHash } from "node:crypto";
-export const dir = process.env.PC ?? "/tmp/pc";
+const beside = path.join(import.meta.dirname, "files");
+export const dir = process.env.PC ?? (fs.existsSync(beside) ? beside : "/tmp/pc");
 const module = new WebAssembly.Module(fs.readFileSync(path.join(dir, "pc.wasm")));
 if (WebAssembly.Module.imports(module).length) throw new Error("the machine imports something");
 export const sha = (b) => createHash("sha256").update(b).digest("hex").slice(0, 16);

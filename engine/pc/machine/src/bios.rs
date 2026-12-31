@@ -179,7 +179,7 @@ impl Cpu {
                 let (p, h) = (PLAIN[i - 1], SHIFT[i - 1]);
                 if ext && s == 0x35 { if ctrl { (0, 0x95) } else if alt { (0, 0xa4) } else { (0xe0, b'/' ) } } else if ext && s == 0x1c { if ctrl { (10, 0xe0) } else if alt { (0, 0xa6) } else { (13, 0xe0) } }
                 else if alt { match s { 0x39 => (b' ', s), 2..=0x0d => (0, s + 0x76), 0x0f => (0, 0xa5), 0x37 => (0, s), _ => (0, s) } }
-                else if ctrl { match s { 1 => (0x1b, 1), 3 => (0, 3), 7 => (0x1e, 7), 0x0c => (0x1f, 0x0c), 0x0e => (0x7f, 0x0e), 0x0f => (0, 0x94), 0x1a => (0x1b, s), 0x1b => (0x1d, s), 0x1c => (10, s), 0x2b => (0x1c, s), 0x39 => (b' ', s), _ if p.is_ascii_lowercase() => (p & 31, s), _ => return } }
+                else if ctrl { match s { 0x37 => (0, 0x96), 1 => (0x1b, 1), 3 => (0, 3), 7 => (0x1e, 7), 0x0c => (0x1f, 0x0c), 0x0e => (0x7f, 0x0e), 0x0f => (0, 0x94), 0x1a => (0x1b, s), 0x1b => (0x1d, s), 0x1c => (10, s), 0x2b => (0x1c, s), 0x39 => (b' ', s), _ if p.is_ascii_lowercase() => (p & 31, s), _ => return } }
                 else if s == 0x0f { (if shift { 0 } else { 9 }, s) } else { let up = shift != (f & 64 != 0 && p.is_ascii_lowercase()); (if up { h } else { p }, s) }
             }
             _ => return,
