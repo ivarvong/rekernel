@@ -338,8 +338,10 @@ impl<'a> Compiler<'a> {
             return Err("there is no program here".into());
         }
         let mut units: Vec<Unit> = self.units.into_iter().map(|u| u.unwrap_or_default()).collect();
+        // A function that stands first isn't the program
+        let main = (1..units.len()).find(|&i| !units[i].is_function).unwrap_or(1);
         units[0].init = std::mem::take(&mut self.ext_init);
-        Ok(Program { units: units.into_iter().map(Rc::new).collect(), files: self.files.into_iter().map(Rc::new).collect(), reports: self.reports.into_iter().map(Rc::new).collect(), mem: self.mem + 64, links: self.links, main: 1 })
+        Ok(Program { units: units.into_iter().map(Rc::new).collect(), files: self.files.into_iter().map(Rc::new).collect(), reports: self.reports.into_iter().map(Rc::new).collect(), mem: self.mem + 64, links: self.links, main })
     }
 
     fn program(&mut self, parent: Option<usize>) -> Res<()> {
@@ -761,7 +763,7 @@ impl<'a> Compiler<'a> {
                 return self.err("LENGTH OF needs an item");
             }
             let r = self.refer()?;
-            return Ok(if r.odo.is_none() && r.refmod.is_none() { int_lit(r.len as i128) } else { Opnd::Len(r) });
+            return Ok(if r.odo.is_none() && r.refmod.is_none() { int_lit(r.len as i128) } else { Opnd::Len(r, true) });
         }
         if self.eat("ADDRESS") {
             self.need("OF")?;
@@ -808,7 +810,7 @@ impl<'a> Compiler<'a> {
             match &args[0] {
                 Expr::O(Opnd::Lit(a, _)) => return Ok(int_lit(a.size as i128)),
                 Expr::O(Opnd::Ref(r)) if r.odo.is_none() && r.refmod.is_none() => return Ok(int_lit(r.len as i128)),
-                Expr::O(Opnd::Ref(r)) => return Ok(Opnd::Len(r.clone())),
+                Expr::O(Opnd::Ref(r)) => return Ok(Opnd::Len(r.clone(), false)),
                 _ => {}
             }
         }

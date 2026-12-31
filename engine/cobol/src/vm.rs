@@ -263,7 +263,7 @@ impl<'h> Vm<'h> {
                     let v = self.val(o)?;
                     let mut b = v.b;
                     let lit = !matches!(o, Opnd::Ref(_));
-                    if pass == Pass::Value && lit && v.a.is_num() || lit && matches!(o, Opnd::Len(_)) {
+                    if pass == Pass::Value && lit && v.a.is_num() || lit && matches!(o, Opnd::Len(..)) {
                         b = (decode(&v.a, &b).to_i64() as i32).to_le_bytes().to_vec();
                     }
                     let at = (self.mem.len() + 7) & !7;
@@ -397,9 +397,13 @@ impl<'h> Vm<'h> {
                     }
                 }
             }
-            Opnd::Len(r) => {
+            Opnd::Len(r, signed) => {
                 let (_, n) = self.at(r)?;
-                number(Dec::int(n as i128))
+                let mut v = number(Dec::int(n as i128));
+                if *signed {
+                    v.a = Rc::new(Attr { signed: true, ..(*v.a).clone() });
+                }
+                v
             }
             Opnd::Addr(r) => {
                 let (a, _) = self.at(r)?;

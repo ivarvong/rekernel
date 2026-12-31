@@ -38,24 +38,19 @@ pub fn date_of(n: i64) -> (i32, u32, u32) {
 fn leap(y: i64) -> bool {
     y % 4 == 0 && y % 100 != 0 || y % 400 == 0
 }
+/// 0 if it is a date, or which part is wrong: 1 the year, 2 the month, 3 the day.
 fn valid_date(n: i64) -> i128 {
     let (y, m, d) = (n / 10000, n / 100 % 100, n % 100);
     if !(1601..=9999).contains(&y) {
-        // Which digit of the year is wrong
-        return 1 + if y >= 1000 { (y / 100 >= 16) as i128 + (y / 10 >= 160) as i128 } else { 0 };
-    }
-    if m == 0 || m > 12 {
-        return if m > 19 { 5 } else { 6 };
+        return 1;
     }
     let max = match m {
-        2 => 28 + leap(y) as i64,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        _ => 31,
+        2 => 28 + leap(y) as i64,
+        _ => return 2,
     };
-    if d == 0 || d > max {
-        return if d > 39 { 7 } else { 8 };
-    }
-    0
+    if (1..=max).contains(&d) { 0 } else { 3 }
 }
 
 pub fn numval(b: &[u8]) -> Dec {
@@ -315,13 +310,14 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
                 return n(0);
             }
             let (y, m, d) = date_of(k);
-            n(if f.name == "DATE-OF-INTEGER" { y as i128 * 10000 + m as i128 * 100 + d as i128 } else { y as i128 * 1000 + (k - days_of(y, 1, 1) + 1) as i128 })
+            let (v, size) = if f.name == "DATE-OF-INTEGER" { (y as i64 * 10000 + m as i64 * 100 + d as i64, 8) } else { (y as i64 * 1000 + k - days_of(y, 1, 1) + 1, 7) };
+            Ok(V { a: Rc::new(Attr::num(size, 0, false)), b: format!("{v:0w$}", w = size as usize).into_bytes() })
         }
         "TEST-DATE-YYYYMMDD" => n(valid_date(dec(0).to_i64())),
         "TEST-DAY-YYYYDDD" => {
             let d = dec(0).to_i64();
             let (y, k) = (d / 1000, d % 1000);
-            n(if !(1601..=9999).contains(&y) { 1 } else if k == 0 || k > 365 + leap(y) as i64 { 6 } else { 0 })
+            n(if !(1601..=9999).contains(&y) { 1 } else if k == 0 || k > 365 + leap(y) as i64 { 2 } else { 0 })
         }
         "YEAR-TO-YYYY" => {
             let w = window(1, vm);
@@ -369,8 +365,13 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
             Ok(number(numval_c(&bytes(0), &c)))
         }
         "NUMVAL-F" => {
-            let s = String::from_utf8_lossy(&bytes(0)).replace(' ', "");
-            Ok(number(Dec::parse(&s)))
+            // Whatever can't be part of a number is passed over
+            let s: String = bytes(0).iter().map(|&c| c as char).filter(|c| matches!(c, '0'..='9' | '.' | '-' | '+' | 'E' | 'e')).collect();
+            let (m, e) = s.split_once(['E', 'e']).unwrap_or((&s, ""));
+            let neg = m.contains('-');
+            let m: String = m.chars().filter(|c| !matches!(c, '-' | '+')).collect();
+            let d = if m.is_empty() { Dec::int(0) } else { Dec::parse(&if e.is_empty() { m } else { format!("{m}E{e}") }) };
+            Ok(number(if neg { d.neg() } else { d }))
         }
         "TEST-NUMVAL" => n(test_numval(&bytes(0), false)),
         "TEST-NUMVAL-C" => n(test_numval(&bytes(0), true)),
@@ -379,11 +380,16 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
         "ORD-MAX" => n(least(Ordering::Greater) as i128 + 1),
         "ORD-MIN" => n(least(Ordering::Less) as i128 + 1),
         "SUM" => Ok(number(sum())),
+        "MEAN" | "MEDIAN" if v.len() == 1 => copy(0),
         "MEAN" => Ok(number(sum().div(&count()))),
         "MEDIAN" => {
             let a = sorted();
             let k = a.len() / 2;
-            Ok(number(if a.len() % 2 == 1 { a[k].clone() } else { a[k - 1].add(&a[k]).div(&Dec::int(2)) }))
+            if a.len() % 2 == 1 {
+                // The argument itself, with its own size
+                return copy((0..v.len()).find(|&i| dec(i).cmp(&a[k]).is_eq()).unwrap_or(0));
+            }
+            Ok(number(a[k - 1].add(&a[k]).div(&Dec::int(2))))
         }
         "MIDRANGE" => {
             let a = sorted();

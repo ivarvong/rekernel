@@ -412,7 +412,7 @@ impl Compiler<'_> {
                 if !i.kids.is_empty() && !j.kids.is_empty() {
                     self.pairs(x, y, arith, out);
                 } else if arith {
-                    if i.attr.is_num() && (j.attr.is_num() || j.attr.kind == Kind::NumEd) {
+                    if i.attr.is_num() && j.attr.is_num() {
                         out.push((x, y));
                     }
                 } else {

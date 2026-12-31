@@ -54,7 +54,8 @@ pub enum Opnd {
     Func(Rc<Func>),
     Addr(Ref),
     /// The length of an item, as LENGTH OF or FUNCTION LENGTH
-    Len(Ref),
+    /// The length, and whether it is a signed number: LENGTH OF is, the function isn't
+    Len(Ref, bool),
     Temp(usize),
 }
 #[derive(Clone, Debug)]

@@ -712,6 +712,25 @@ impl Compiler<'_> {
         });
         Ok(())
     }
+    /// A constant can stand for the count in a picture: X(SIZE).
+    pub fn pic_text(&self, p: &str) -> Res<String> {
+        let mut out = String::new();
+        for (i, part) in p.split('(').enumerate() {
+            if i == 0 {
+                out += part;
+                continue;
+            }
+            let (n, rest) = part.split_once(')').unwrap_or((part, ""));
+            out.push('(');
+            match self.find(&NameQ(n.trim().to_ascii_uppercase(), vec![])).ok().and_then(|i| self.items[i].constant.clone()) {
+                Some(Opnd::Lit(a, b)) if !n.starts_with(|c: char| c.is_ascii_digit()) => out += &crate::field::decode(&a, &b).to_i64().to_string(),
+                _ => out += n,
+            }
+            out.push(')');
+            out += rest;
+        }
+        Ok(out)
+    }
     /// The shortest that a record with a table of changing size can be.
     fn least(&self, r: usize) -> u32 {
         let it = &self.items[r];
@@ -877,6 +896,7 @@ impl Compiler<'_> {
                     if it.pic.is_some() {
                         return self.err("two PICTUREs");
                     }
+                    let p = self.pic_text(&p)?;
                     it.pic = Some(Rc::new(Pic::parse(&p, self.currency, self.comma).map_err(|e| format!("line {line}: {e}"))?));
                 }
                 "USAGE" => {
@@ -1444,20 +1464,22 @@ pub fn is_device(w: &str) -> bool {
 fn check_value(it: &Item, v: &Opnd) -> Result<(), String> {
     let num = it.attr.is_num();
     match v {
-        Opnd::Lit(a, _) if num && !a.is_num() => Err("its VALUE has to be a number".into()),
-        Opnd::Lit(a, b) if num && !it.attr.is_float() => {
+        // Too long a VALUE is only cut, as in GnuCOBOL, which warns
+        Opnd::Lit(a, b) if num && a.is_num() && !it.attr.is_float() => {
             let d = crate::field::decode(a, b);
             if d.is_neg() && !it.attr.signed {
                 return Err("a negative VALUE without a sign in the picture".into());
             }
-            if it.attr.kind != Kind::Native && d.rescale(it.attr.scale, Round::Trunc).0.abs().cmp(&crate::num::Int::pow10(it.attr.digits.max(0) as u32)) != std::cmp::Ordering::Less {
-                return Err("its VALUE is larger than the picture".into());
+            if it.attr.kind == Kind::Native {
+                let mut out = vec![0; it.attr.size];
+                let wide = it.attr.digits.max(0) as u32;
+                if !encode(&it.attr, &d, Round::Trunc, true, &mut out) || it.pic.is_some() && d.rescale(it.attr.scale, Round::Trunc).0.abs().cmp(&crate::num::Int::pow10(wide)) != std::cmp::Ordering::Less {
+                    return Err("its VALUE is too large".into());
+                }
             }
             Ok(())
         }
-        Opnd::Lit(a, _) if a.is_num() && !matches!(it.attr.kind, Kind::NumEd) && it.attr.kind != Kind::Pointer => Err("its VALUE has to be text".into()),
-        Opnd::Lit(_, b) if b.len() > it.size as usize && !matches!(it.attr.kind, Kind::Num) => Err("its VALUE is longer than the picture".into()),
-        Opnd::Fig(f) if num && !matches!(f, Fig::Zero) => Err("its VALUE has to be a number".into()),
+        Opnd::Fig(Fig::Space) if num => Err("its VALUE has to be a number".into()),
         _ => Ok(()),
     }
 }
@@ -1489,7 +1511,7 @@ pub fn fig_byte(f: Fig, quote: u8) -> u8 {
 pub fn store_const(a: &Attr, v: &Opnd, out: &mut [u8], quote: u8) {
     match v {
         Opnd::Lit(la, b) => {
-            if matches!(a.kind, Kind::NumEd | Kind::AlnumEd) && !la.is_num() {
+            if matches!(a.kind, Kind::NumEd | Kind::AlnumEd | Kind::Num) && !la.is_num() {
                 put_text(b, false, out)
             } else {
                 mov(la, b, a, out)

@@ -239,6 +239,7 @@ impl Compiler<'_> {
                     }
                     "PIC" => {
                         let Tok::Pic(p) = self.next() else { return self.err("PICTURE without a picture") };
+                        let p = self.pic_text(&p)?;
                         pic = Some(Rc::new(Pic::parse(&p, self.currency, self.comma).map_err(|e| format!("line {}: {e}", self.line()))?));
                     }
                     "VALUE" => {

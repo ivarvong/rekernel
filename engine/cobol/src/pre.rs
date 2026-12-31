@@ -16,7 +16,12 @@ fn lines(src: &str, free: &mut bool, debugging: bool) -> Vec<(u32, String)> {
     let mut out: Vec<(u32, String)> = vec![];
     for (n, raw) in src.split('\n').enumerate() {
         let n = n as u32 + 1;
-        let raw = raw.trim_end_matches('\r').replace('\t', "        ");
+        let mut raw = raw.trim_end_matches('\r').to_string();
+        while let Some(p) = raw.find('\t') {
+            // To the next stop, one in eight columns
+            let at = raw[..p].chars().count();
+            raw.replace_range(p..p + 1, &" ".repeat(8 - at % 8));
+        }
         let t = raw.trim_start();
         if let Some(d) = t.strip_prefix(">>").or_else(|| (!*free && raw.len() > 6).then(|| raw.get(6..).unwrap_or("").trim_start().strip_prefix(">>")).flatten()) {
             let d = d.to_ascii_uppercase();
@@ -369,6 +374,13 @@ fn copies(host: &mut dyn Host, src: &str, free: &mut bool, debugging: bool, dept
     }
     Ok(out)
 }
+/// Does the first line begin in the columns that fixed format keeps for line numbers?
+fn looks_free(src: &str) -> bool {
+    let Some(l) = src.split('\n').find(|l| !l.trim().is_empty() && !l.trim_start().starts_with(">>")) else { return false };
+    let word = l.trim_start();
+    let at = l.len() - word.len();
+    at < 7 && (word.starts_with("*>") || word.starts_with(|c: char| c.is_ascii_alphabetic()) && !(l.len() > 6 && l.is_char_boundary(6) && matches!(l.as_bytes()[6], b'*' | b'/') && !l[..6].contains(' ')))
+}
 pub fn latin1(b: &[u8]) -> String {
     b.iter().map(|&c| c as char).collect()
 }
@@ -376,7 +388,7 @@ pub fn latin1(b: &[u8]) -> String {
 pub fn read(host: &mut dyn Host, src: &[u8]) -> Res<Vec<Word>> {
     let src = latin1(src);
     let debugging = src.to_ascii_uppercase().contains("WITH DEBUGGING MODE");
-    let mut free = false;
+    let mut free = looks_free(&src);
     let w = copies(host, &src, &mut free, debugging, 0)?;
     // REPLACE
     let mut out = Vec::with_capacity(w.len());
