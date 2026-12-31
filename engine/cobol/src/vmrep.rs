@@ -15,6 +15,8 @@ pub struct State {
     fresh: bool, // no body group on this page yet
     old: Vec<Vec<u8>>, // the controls, as they were
     indicate: bool,
+    short: bool, // the page ends one line early: its last body line was a detail on LAST DETAIL
+    ending: bool, // TERMINATE is at work
     next: Option<Line>,
 }
 impl State {
@@ -28,7 +30,8 @@ impl Vm<'_> {
         self.p.reports[r].clone()
     }
     fn counters(&mut self, d: &Report, r: usize) -> R<()> {
-        let (p, l) = (self.reports[r].page, self.reports[r].line);
+        // Without a page there is no line to count
+        let (p, l) = (self.reports[r].page, if d.page > 0 { self.reports[r].line } else { 0 });
         self.store_dec(Dec::int(p as i128), &d.page_counter)?;
         self.store_dec(Dec::int(l as i128), &d.line_counter)
     }
@@ -72,11 +75,14 @@ impl Vm<'_> {
     }
     /// The end of a page: its footing, or empty lines.
     fn end_page(&mut self, d: &Rc<Report>, r: usize) -> R<()> {
-        let foot = d.groups.iter().position(|g| g.kind == GroupKind::PageFooting);
-        match foot {
-            Some(g) => self.print(d, r, g)?,
-            None => self.feed(d, r, d.page),
+        if let Some(g) = d.groups.iter().position(|g| g.kind == GroupKind::PageFooting) {
+            self.print(d, r, g)?;
+            if self.reports[r].line >= d.page - 1 {
+                return Ok(());
+            }
         }
+        let less = (self.reports[r].short || self.reports[r].ending) as i32;
+        self.feed(d, r, d.page - less);
         Ok(())
     }
     fn new_page(&mut self, d: &Rc<Report>, r: usize) -> R<()> {
@@ -84,6 +90,7 @@ impl Vm<'_> {
         self.reports[r].page += 1;
         self.reports[r].line = 0;
         self.reports[r].fresh = true;
+        self.reports[r].short = false;
         self.reports[r].indicate = true;
         self.counters(d, r)?;
         self.headings(d, r)
@@ -131,7 +138,7 @@ impl Vm<'_> {
                     Line::None => {}
                 }
             }
-            let limit = if matches!(grp.kind, GroupKind::ControlFooting(_)) { d.footing } else { d.last };
+            let limit = d.last;
             let mut at = self.reports[r].line.max(if self.reports[r].fresh { d.first - 1 } else { 0 });
             let mut new = false;
             for (k, l) in grp.lines.iter().enumerate() {
@@ -162,23 +169,40 @@ impl Vm<'_> {
                 self.new_page(d, r)?;
             }
         } else if grp.kind == GroupKind::ReportFooting && d.page > 0 {
-            // After the last page
+            // On a page of its own
+            self.reports[r].line = 0;
+        } else if grp.kind == GroupKind::PageHeading && self.reports[r].line > 0 {
+            // Below the report heading. If its line has passed, GnuCOBOL prints it at the end of this page and again on the next
             if let Line::At(n, _) = grp.lines[0].line
                 && n <= self.reports[r].line
             {
+                let foot = d.groups.iter().position(|g| g.kind == GroupKind::PageFooting);
+                if let Some(f) = foot {
+                    self.reports[r].ending = true;
+                    self.print(d, r, f)?;
+                    self.reports[r].ending = false;
+                }
+                self.feed(d, r, d.page - foot.is_none() as i32);
+                for l in grp.lines.iter().filter(|_| foot.is_none()) {
+                    let text = self.report_line(d, r, l)?;
+                    self.files[d.file].raw(&text);
+                    self.files[d.file].raw(b"\n");
+                }
                 self.reports[r].line = 0;
-                self.reports[r].page += 1;
             }
         }
         for (k, l) in grp.lines.iter().enumerate() {
             let line = self.reports[r].line;
             let to = match l.line {
                 Line::At(n, _) => n,
+                Line::Plus(_) if d.page == 0 => line + 1,
                 Line::Plus(n) => {
-                    if k == 0 && body && d.page > 0 && self.reports[r].fresh {
-                        (line + n).max(d.first)
+                    if k == 0 && body && d.page > 0 && self.reports[r].fresh && line < d.first {
+                        d.first
                     } else if k == 0 && line == 0 && d.page > 0 && !body {
                         (line + n).max(d.heading)
+                    } else if k == 0 && grp.kind == GroupKind::PageFooting && !self.reports[r].ending {
+                        line.max(d.last) + n
                     } else {
                         line + n
                     }
@@ -204,8 +228,15 @@ impl Vm<'_> {
         }
         if body {
             self.reports[r].fresh = false;
-            if !matches!(grp.next, Line::None) {
-                self.reports[r].next = Some(grp.next);
+            self.reports[r].short = grp.kind == GroupKind::Detail && self.reports[r].line >= d.last;
+            match grp.next {
+                Line::None => {}
+                _ if self.reports[r].ending => {}
+                Line::Plus(n) if d.page == 0 => {
+                    let to = self.reports[r].line + n;
+                    self.feed(d, r, to);
+                }
+                n => self.reports[r].next = Some(n),
             }
         } else if !matches!(grp.next, Line::None) {
             match grp.next {
@@ -232,7 +263,7 @@ impl Vm<'_> {
             {
                 continue;
             }
-            if c.indicate && !self.reports[r].indicate {
+            if c.indicate && !self.reports[r].indicate && d.page > 0 {
                 continue;
             }
             let mut b = vec![b' '; c.attr.size];
@@ -317,7 +348,8 @@ impl Vm<'_> {
         let n = d.controls.len();
         let heading = |vm: &mut Self, level: usize| -> R<()> {
             for (g, x) in d.groups.iter().enumerate() {
-                if x.kind == GroupKind::ControlHeading(level) {
+                // GnuCOBOL never prints the heading for FINAL
+                if x.kind == GroupKind::ControlHeading(level) && level != usize::MAX {
                     vm.print(&d, r, g)?;
                 }
             }
@@ -343,7 +375,8 @@ impl Vm<'_> {
                     self.footing(&d, r, level)?;
                 }
                 self.set_controls(&d, &now)?;
-                self.reports[r].indicate = true;
+                // A new value shows again only if a control group stands between, as in GnuCOBOL
+                self.reports[r].indicate |= d.groups.iter().any(|g| matches!(g.kind, GroupKind::ControlHeading(l) | GroupKind::ControlFooting(l) if l >= k && l < n));
                 for level in k..n {
                     heading(self, level)?;
                 }
@@ -372,6 +405,11 @@ impl Vm<'_> {
         self.reports[r].active = false;
         if !self.reports[r].started {
             return Ok(());
+        }
+        // From here on GnuCOBOL's line counter is one line behind
+        self.reports[r].ending = true;
+        if d.page > 0 {
+            self.reports[r].line -= 1;
         }
         let now = self.controls(&d)?;
         let old = self.reports[r].old.clone();
