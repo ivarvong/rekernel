@@ -680,9 +680,11 @@ impl<'h> Vm<'h> {
                         }
                     }
                 }
-                Plan::Loop(n, s, inner) => {
-                    for k in 0..*n as usize {
-                        self.plan(inner, at + k * *s as usize)?;
+                Plan::Loop(off, n, s, inner) => {
+                    let (at, s) = (at + *off as usize, *s as usize);
+                    self.plan(inner, at)?;
+                    for k in 1..*n as usize {
+                        self.mem.copy_within(at..at + s, at + k * s);
                     }
                 }
             }
@@ -1063,11 +1065,7 @@ impl<'h> Vm<'h> {
         if s.starts_with('0')
             && let Some(l) = &d.linage
         {
-            let top = match &l.top {
-                Some(o) => self.int(&Expr::O(o.clone()))?,
-                None => 0,
-            };
-            self.files[f].raw(&vec![b'\n'; top as usize]);
+            self.files[f].top = true;
             self.files[f].lines = 1;
             self.store_dec(Dec::int(1), &l.counter)?;
         }
@@ -1164,12 +1162,13 @@ impl<'h> Vm<'h> {
         if let Some((_, Advance::Lines(o))) = adv {
             n = self.int(&Expr::O(o.clone()))?.max(0) as usize;
         }
-        let feed = |a: &Advance| if matches!(a, Advance::Page) { vec![0x0c] } else { vec![b'\n'; n] };
+        let feed = |a: &Advance| if matches!(a, Advance::Page) { vec![0x0c] } else if n == 0 { vec![b'\r'] } else { vec![b'\n'; n] };
         if let Some((true, a)) = adv {
             self.files[f].raw(&feed(a));
         }
         let s = self.files[f].write_seq(&d, &r);
         if s == "00" {
+            self.files[f].nl = matches!(adv, Some((true, _)));
             match adv {
                 Some((false, a)) => self.files[f].raw(&feed(a)),
                 None if d.org == Org::Line => self.files[f].raw(b"\n"),
@@ -1193,32 +1192,37 @@ impl<'h> Vm<'h> {
             Some((a, Advance::Page)) => (*a, 0, true),
             Some((a, Advance::Lines(o))) => (*a, self.int(&Expr::O(o.clone()))?.max(0), false),
         };
-        let mut s = "00";
-        // GnuCOBOL writes the record, then the lines after it, when no ADVANCING is given
+        if std::mem::take(&mut self.files[f].top) {
+            self.files[f].raw(&vec![b'\n'; top.max(0) as usize]);
+        }
+        if std::mem::take(&mut self.files[f].nl) {
+            self.files[f].raw(b"\n");
+        }
+        // The line end of the record before counts as the first line of AFTER
+        let less = (after && adv.is_some()) as i64;
         let mut advance = |vm: &mut Self, at: &mut i64| {
             if page || *at + n > body {
-                let rest = body - *at + bottom + top + page as i64 * 0 + 1;
+                let rest = body - *at + bottom + top + 1 - less;
                 vm.files[f].raw(&vec![b'\n'; rest.max(0) as usize]);
                 *at = 1;
                 vm.eop = !page;
             } else {
-                vm.files[f].raw(&vec![b'\n'; n as usize]);
+                vm.files[f].raw(&vec![b'\n'; (n - less).max(0) as usize]);
                 *at += n;
                 if foot > 0 && *at >= foot {
                     vm.eop = true;
                 }
             }
         };
+        let s;
         if after && adv.is_some() {
             advance(self, &mut at);
             s = self.files[f].write_seq(d, r);
         } else {
-            let t = self.files[f].write_seq(d, r);
-            if t != "00" {
-                s = t;
-            }
+            s = self.files[f].write_seq(d, r);
             advance(self, &mut at);
         }
+        self.files[f].nl = s == "00" && (less > 0 || n == 0 && !page);
         self.files[f].lines = at as i32;
         self.store_dec(Dec::int(at as i128), &l.counter)?;
         self.status(f, s)

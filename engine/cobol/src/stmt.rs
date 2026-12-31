@@ -1402,12 +1402,18 @@ impl Compiler<'_> {
                 Kind::NumEd => "NUMERIC-EDITED",
                 _ => "NUMERIC",
             };
-            let v = if let (Some(c), Some((v, _))) = (value, it.values.first())
-                && (c == "ALL" || c == cat)
-            {
+            // GnuCOBOL takes every VALUE, whatever category stands before TO VALUE
+            let v = if let (Some(_), Some((v, _))) = (value, it.values.first()) {
                 Some(v.clone())
             } else if let Some((_, v)) = repl.iter().find(|r| r.0 == cat) {
-                Some(v.clone())
+                Some(match v {
+                    Opnd::Lit(a, b) => {
+                        let mut t = vec![0; it.attr.size];
+                        crate::field::mov(a, b, &it.attr, &mut t);
+                        Opnd::Lit(it.attr.clone(), t.into())
+                    }
+                    v => v.clone(),
+                })
             } else if value.is_none() && repl.is_empty() || default {
                 Some(Opnd::Fig(if cat.starts_with("NUMERIC") { Fig::Zero } else { Fig::Space }))
             } else {
@@ -1429,11 +1435,10 @@ impl Compiler<'_> {
         fn moved(p: Plan, by: u32) -> Plan {
             match p {
                 Plan::Put(o, a, v) => Plan::Put(o + by, a, v),
-                Plan::Loop(n, s, v) => Plan::Loop(n, s, v.into_iter().map(|p| moved(p, by)).collect()),
+                Plan::Loop(o, n, s, v) => Plan::Loop(o + by, n, s, v),
             }
         }
-        let mine: Vec<Plan> = mine.into_iter().map(|p| moved(p, off)).collect();
-        if times > 1 { out.push(Plan::Loop(times, it.size, mine)) } else { out.extend(mine) }
+        if times > 1 { out.push(Plan::Loop(off, times, it.size, mine)) } else { out.extend(mine.into_iter().map(|p| moved(p, off))) }
     }
 
     fn set(&mut self) -> Res<()> {
@@ -1576,7 +1581,7 @@ impl Compiler<'_> {
                     };
                     self.i += 1;
                     let mut any = false;
-                    while self.operand_here() {
+                    while self.operand_here() && !(any && self.is("ALL")) {
                         let at = self.i;
                         let w = self.opnd()?;
                         if self.is("FOR") {

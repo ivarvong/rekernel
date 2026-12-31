@@ -795,13 +795,7 @@ impl Compiler<'_> {
                 while !self.is_dot() {
                     let a = self.literal()?;
                     let b = if self.eat("THRU") || self.eat("THROUGH") { Some(self.literal()?) } else { None };
-                    if self.eat("FALSE") || self.eat("WHEN") {
-                        return self.err("FALSE isn't supported here");
-                    }
                     it.values.push((a, b));
-                    if self.eat("SET") {
-                        self.eat("TO");
-                    }
                     if self.is("WHEN") || self.is("FALSE") {
                         self.eat("WHEN");
                         self.eat("SET");

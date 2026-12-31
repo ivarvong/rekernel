@@ -113,7 +113,8 @@ pub enum To {
 #[derive(Clone, Debug)]
 pub enum Plan {
     Put(u32, Rc<Attr>, Opnd),
-    Loop(u32, u32, Vec<Plan>), // times, stride
+    /// Offset, times, stride, and what to do for the first one; the others are copies of it
+    Loop(u32, u32, u32, Vec<Plan>),
 }
 #[derive(Clone, Debug)]
 pub struct Tally {

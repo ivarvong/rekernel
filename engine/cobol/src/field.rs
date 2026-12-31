@@ -147,9 +147,14 @@ impl Pic {
         };
         // Digits, and where the point is
         let (mut digits, mut after, mut seen, mut p_front, mut p_back, mut first_float) = (0, 0, false, 0, 0, true);
-        for &c in &syms {
+        for (k, &c) in syms.iter().enumerate() {
             let is_digit = match c {
                 b'9' | b'Z' | b'*' => true,
+                // Of the currency signs, those that stand alone before the first pair don't count, as in GnuCOBOL
+                _ if c == float && c == currency && first_float => {
+                    first_float = syms.get(k + 1) != Some(&c);
+                    false
+                }
                 _ if c == float => !std::mem::take(&mut first_float),
                 _ => false,
             };
@@ -206,127 +211,141 @@ impl Pic {
         }
     }
 
-    /// A number into a numeric-edited field. `v` has the scale of the picture.
-    pub fn edit(&self, v: &Int, bwz: bool) -> Vec<u8> {
-        let digits = v.digits();
-        let want = self.digits as usize;
-        let mut d: Vec<u8> = vec![b'0'; want.saturating_sub(digits.len())];
-        d.extend_from_slice(&digits.as_bytes()[digits.len().saturating_sub(want)..]);
-        let zero = d.iter().all(|&c| c == b'0');
-        let neg = v.is_neg() && !zero;
-        let mut out: Vec<u8> = Vec::with_capacity(self.size);
-        if zero && bwz {
-            return vec![b' '; self.size];
-        }
-        let has9 = self.syms.contains(&b'9');
-        let star = self.syms.contains(&b'*');
-        let floating = |c: u8| self.float != 0 && c == self.float;
-        let sign_of = |c: u8| match c {
-            b'+' => {
-                if neg {
-                    b'-'
-                } else {
-                    b'+'
-                }
-            }
-            b'-' => {
-                if neg {
-                    b'-'
-                } else {
-                    b' '
-                }
-            }
-            _ => c,
+    /// A number into a numeric-edited field. Places for a sign use up a digit too, as in GnuCOBOL.
+    pub fn edit(&self, v: &Dec, bwz: bool) -> Vec<u8> {
+        let digits = v.v.digits().into_bytes();
+        // The digit that stands for 10 to the power p
+        let digit = |p: i32| {
+            let at = digits.len() as i32 - 1 - (p + v.scale);
+            if at >= 0 && (at as usize) < digits.len() { digits[at as usize] } else { b'0' }
         };
-        if zero && !has9 && (star || self.float != 0 || self.syms.contains(&b'Z')) {
-            // Nothing but suppressed places
-            if star {
-                for &c in &self.syms {
-                    match c {
-                        b'V' | b'P' | b'S' => {}
-                        b'C' | b'D' => out.extend(if star { b"  " } else { b"  " }),
-                        _ if c == self.point => out.push(c),
-                        b'+' | b'-' if self.float == 0 => out.push(sign_of(c)),
-                        _ if c == self.currency && self.float == 0 => out.push(c),
-                        _ => out.push(b'*'),
-                    }
-                }
-                return out;
-            }
-            return vec![b' '; self.size];
-        }
-        let mut di = d.iter();
-        let (mut suppress, mut started, mut after_point) = (true, false, false);
-        let mut first_float = true;
+        let star = self.syms.contains(&b'*');
         let fill = if star { b'*' } else { b' ' };
-        let mut place: Option<usize> = None; // where the floating symbol goes
-        for &c in &self.syms {
-            if floating(c) && std::mem::take(&mut first_float) {
-                out.push(b' ');
-                place = Some(out.len() - 1);
-                started = true;
-                continue;
-            }
+        let last = self.syms.len() - 1;
+        let floating = |c: u8| self.float != 0 && c == self.float;
+        let uses = |c: u8| matches!(c, b'9' | b'Z' | b'*' | b'+' | b'-') || c == self.currency;
+        let trailing = |k: usize, c: u8| k == last && k > 0 && matches!(c, b'+' | b'-') && !floating(c);
+        let mut p = if self.scale > 0 && self.syms.iter().take_while(|&&c| !uses(c)).any(|&c| c == b'P') {
+            self.digits - self.scale
+        } else {
+            let whole = self.syms.iter().enumerate().take_while(|x| *x.1 != b'V' && *x.1 != self.point);
+            whole.filter(|&(k, &c)| (uses(c) || c == b'P') && !trailing(k, c)).count() as i32
+        };
+        let mut next = || {
+            p -= 1;
+            digit(p)
+        };
+        let mut out: Vec<u8> = Vec::with_capacity(self.size);
+        let (mut suppress, mut started, mut after_point, mut zero) = (true, false, false, true);
+        let mut sign_at: Option<(usize, u8)> = None;
+        let mut money_at: Option<usize> = None;
+        let mut credit: Option<usize> = None;
+        for (k, &c) in self.syms.iter().enumerate() {
             match c {
                 b'9' => {
-                    out.push(*di.next().unwrap_or(&b'0'));
+                    let x = next();
+                    zero &= x == b'0';
+                    out.push(x);
                     suppress = false;
                 }
                 b'Z' | b'*' => {
-                    let x = *di.next().unwrap_or(&b'0');
+                    let x = next();
                     started = true;
-                    if suppress && x == b'0' && !after_point {
-                        out.push(fill);
-                        if place.is_some() {
-                            place = Some(out.len() - 1);
-                        }
-                    } else {
+                    zero &= x == b'0';
+                    if x != b'0' || after_point {
                         suppress = false;
+                    }
+                    out.push(if suppress { fill } else { x });
+                }
+                b'V' => {
+                    after_point = true;
+                    suppress = false;
+                }
+                b'P' | b'S' => {}
+                b'C' | b'D' => {
+                    credit = Some(out.len());
+                    out.extend(b"  ");
+                }
+                b'+' | b'-' => {
+                    let x = next();
+                    if x != b'0' {
+                        zero = false;
+                        suppress = false;
+                    }
+                    if trailing(k, c) || k == 0 || suppress {
+                        sign_at = Some((out.len(), c));
+                        out.push(fill);
+                    } else {
                         out.push(x);
                     }
+                    started |= floating(c);
                 }
                 _ if floating(c) => {
-                    let x = *di.next().unwrap_or(&b'0');
-                    if suppress && x == b'0' && !after_point {
-                        out.push(b' ');
-                        place = Some(out.len() - 1);
-                    } else {
+                    let x = next();
+                    if x != b'0' {
+                        zero = false;
                         suppress = false;
+                    }
+                    if k == 0 || suppress {
+                        money_at = Some(out.len());
+                        out.push(fill);
+                    } else {
                         out.push(x);
                     }
+                    started = true;
                 }
-                b'V' | b'P' | b'S' => {
-                    if c == b'V' {
-                        after_point = true;
-                        suppress = false;
-                    }
-                }
-                b'C' => out.extend(if neg { b"CR" } else { b"  " }),
-                b'D' => out.extend(if neg { b"DB" } else { b"  " }),
-                b'+' | b'-' => out.push(sign_of(c)),
                 _ if c == self.point => {
                     after_point = true;
                     suppress = false;
                     out.push(c);
                 }
-                _ if c == self.currency => out.push(c),
-                _ => {
-                    // , B 0 /
-                    if suppress && started {
-                        out.push(fill);
-                        if place.is_some() {
-                            place = Some(out.len() - 1);
-                        }
-                    } else {
-                        out.push(if c == b'B' { b' ' } else { c });
+                _ if c == self.currency => {
+                    if next() != b'0' {
+                        zero = false;
+                        suppress = false;
                     }
+                    out.push(c)
                 }
+                b'0' | b'/' => out.push(c),
+                _ if suppress && started => {
+                    if self.float == self.currency && money_at.is_some() {
+                        money_at = Some(out.len());
+                    } else if self.float != 0
+                        && let Some(s) = &mut sign_at
+                    {
+                        s.0 = out.len();
+                    }
+                    out.push(fill);
+                }
+                b'B' => out.push(b' '),
+                c => out.push(c),
             }
         }
-        if self.float != 0
-            && let Some(p) = place
-        {
-            out[p] = sign_of(self.float);
+        if zero && bwz {
+            return vec![b' '; self.size];
+        }
+        let neg = v.is_neg() && !zero;
+        if zero && !self.syms.contains(&b'9') {
+            if !star {
+                return vec![b' '; self.size];
+            }
+            return out.iter().map(|&c| if c == self.point { c } else { b'*' }).collect();
+        }
+        if let Some((at, c)) = sign_at {
+            // Directly before a currency sign it stands as it is written
+            let money = self.syms.get(1) == Some(&self.currency) && at == 0 && (self.float != self.currency || money_at.is_some());
+            out[at] = match c {
+                _ if money => c,
+                b'+' if neg => b'-',
+                b'-' if !neg => b' ',
+                c => c,
+            };
+        }
+        if let Some(at) = money_at {
+            out[at] = self.currency;
+        }
+        if neg && let Some(at) = credit {
+            out[at..at + 2].copy_from_slice(if self.syms.contains(&b'C') { b"CR" } else { b"DB" });
         }
         out
     }
@@ -559,7 +578,7 @@ pub fn encode(a: &Attr, d: &Dec, round: Round, strict: bool, out: &mut [u8]) -> 
         v = v.divrem(&limit).1;
     }
     if a.kind == Kind::NumEd {
-        let t = a.pic.as_ref().unwrap().edit(&v, a.bwz);
+        let t = a.pic.as_ref().unwrap().edit(&Dec { v, scale: a.scale }, a.bwz);
         out.copy_from_slice(&t);
     } else {
         put(a, &v, out);
@@ -656,6 +675,11 @@ pub fn mov(sa: &Attr, s: &[u8], da: &Attr, d: &mut [u8]) {
         }
         Kind::Pointer if sa.kind == Kind::Pointer => d.copy_from_slice(s),
         _ => {
+            if da.kind == Kind::NumEd && !sa.is_float() {
+                let v = if from_num || sa.kind == Kind::NumEd { decode(sa, s) } else { text_value(s, 0).unwrap_or(Dec::int(0)) };
+                d.copy_from_slice(&da.pic.as_ref().unwrap().edit(&v, da.bwz));
+                return;
+            }
             if from_num || sa.kind == Kind::NumEd {
                 encode(da, &decode(sa, s), Round::Trunc, false, d);
                 return;

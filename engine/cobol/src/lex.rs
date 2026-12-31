@@ -17,6 +17,7 @@ pub struct Token {
     pub t: Tok,
     pub line: u32,
     pub glued: bool,
+    pub comma: bool,
 }
 
 fn text(s: &str) -> Vec<u8> {
@@ -31,14 +32,15 @@ pub fn lex(w: &[Word], comma: bool) -> Res<Vec<Token>> {
     let mut out: Vec<Token> = Vec::with_capacity(w.len() * 5 / 4);
     let mut i = 0;
     while i < w.len() {
-        let (t, line, mut glued) = (&w[i].t, w[i].line, w[i].glued);
+        let (t, line, mut glued, mut comma_before) = (&w[i].t, w[i].line, w[i].glued, w[i].comma);
         i += 1;
         macro_rules! push {
             ($t:expr) => {{
-                out.push(Token { t: $t, line, glued });
+                out.push(Token { t: $t, line, glued, comma: comma_before });
                 #[allow(unused_assignments)]
                 {
                     glued = true;
+                    comma_before = false;
                 }
             }};
         }
@@ -82,7 +84,7 @@ pub fn lex(w: &[Word], comma: bool) -> Res<Vec<Token>> {
             if p.is_empty() {
                 return Err(format!("line {line}: PICTURE without a picture"));
             }
-            out.push(Token { t: Tok::Pic(p), line, glued: false });
+            out.push(Token { t: Tok::Pic(p), line, glued: false, comma: false });
             continue;
         }
         if t == "." {
@@ -175,6 +177,7 @@ pub fn lex(w: &[Word], comma: bool) -> Res<Vec<Token>> {
                 continue;
             }
             if x == ',' || x == ';' {
+                comma_before |= x == ',';
                 k += 1;
                 continue;
             }
@@ -187,7 +190,7 @@ pub fn lex(w: &[Word], comma: bool) -> Res<Vec<Token>> {
         }
     }
     let line = out.last().map_or(0, |t| t.line);
-    out.push(Token { t: Tok::Eof, line, glued: false });
+    out.push(Token { t: Tok::Eof, line, glued: false, comma: false });
     Ok(out)
 }
 

@@ -25,6 +25,8 @@ pub struct File {
     current: Option<u64>,
     last_key: Option<Vec<u8>>,
     pub lines: i32, // LINAGE: the line on the page
+    pub top: bool,  // LINAGE: the first top margin is still to come
+    pub nl: bool,   // the last record has no line end yet
 }
 
 pub struct Keys {
@@ -131,6 +133,10 @@ impl File {
         if !self.is_open() {
             return "42";
         }
+        if std::mem::take(&mut self.nl) {
+            self.pos = self.data.len();
+            self.put(b"\n");
+        }
         if self.dirty {
             self.save(host, d);
         }
@@ -226,9 +232,9 @@ impl File {
             Some(Mode::Output | Mode::Extend) => {}
             _ => return "48",
         }
-        if d.org == Org::Line {
+        if d.org == Org::Line || d.linage.is_some() {
             let n = rec.iter().rposition(|&c| c != b' ').map_or(0, |p| p + 1);
-            if rec[..n].iter().any(|&c| c < b' ') {
+            if d.org == Org::Line && rec[..n].iter().any(|&c| c < b' ') {
                 return "71";
             }
             self.put(&rec[..n]);

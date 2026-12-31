@@ -7,6 +7,7 @@ pub struct Word {
     pub t: String,
     pub line: u32,
     pub glued: bool, // no space before it
+    pub comma: bool, // a comma before it
 }
 pub type Res<T> = Result<T, String>;
 
@@ -99,13 +100,14 @@ fn strip_comment(s: &str) -> String {
 
 fn words_of(line: u32, s: &str, out: &mut Vec<Word>) -> Res<()> {
     let c: Vec<char> = s.chars().collect();
-    let (mut i, mut space) = (0, true);
+    let (mut i, mut space, mut comma) = (0, true, false);
     let at = |i: usize| c.get(i).copied().unwrap_or(' ');
     while i < c.len() {
         let x = c[i];
         if x.is_whitespace() || ((x == ',' || x == ';') && at(i + 1).is_whitespace()) {
             i += 1;
             space = true;
+            comma |= x == ',';
             continue;
         }
         let from = i;
@@ -163,8 +165,8 @@ fn words_of(line: u32, s: &str, out: &mut Vec<Word>) -> Res<()> {
                 i += 1;
             }
         }
-        out.push(Word { t: c[from..i].iter().collect(), line, glued: !space });
-        space = false;
+        out.push(Word { t: c[from..i].iter().collect(), line, glued: !space, comma });
+        (space, comma) = (false, false);
     }
     Ok(())
 }
@@ -180,10 +182,22 @@ fn same(a: &str, b: &str) -> bool {
     if q(a) || q(b) { a == b } else { a.eq_ignore_ascii_case(b) }
 }
 
+/// Replace, then join what now stands together: a prefix and the rest of its name.
 fn replace(w: Vec<Word>, rules: &[Rule]) -> Vec<Word> {
     if rules.is_empty() {
         return w;
     }
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    let mut out: Vec<Word> = Vec::with_capacity(w.len());
+    for x in replaced(w, rules) {
+        match out.last_mut() {
+            Some(l) if x.glued && part(l.t.chars().last()) && part(x.t.chars().next()) => l.t += &x.t,
+            _ => out.push(x),
+        }
+    }
+    out
+}
+fn replaced(w: Vec<Word>, rules: &[Rule]) -> Vec<Word> {
     let mut out = Vec::with_capacity(w.len());
     let mut i = 0;
     'next: while i < w.len() {
@@ -191,7 +205,7 @@ fn replace(w: Vec<Word>, rules: &[Rule]) -> Vec<Word> {
             if r.part == 0 {
                 if !r.from.is_empty() && i + r.from.len() <= w.len() && r.from.iter().zip(&w[i..]).all(|(a, b)| same(&a.t, &b.t)) {
                     for (k, t) in r.to.iter().enumerate() {
-                        out.push(Word { t: t.t.clone(), line: w[i].line, glued: if k == 0 { w[i].glued } else { t.glued } });
+                        out.push(Word { t: t.t.clone(), line: w[i].line, glued: if k == 0 { w[i].glued } else { t.glued }, comma: if k == 0 { w[i].comma } else { t.comma } });
                     }
                     i += r.from.len();
                     if r.to.is_empty() && i < w.len() {
@@ -200,7 +214,7 @@ fn replace(w: Vec<Word>, rules: &[Rule]) -> Vec<Word> {
                         // go on with the changed word
                         let mut rest = vec![next];
                         rest.extend_from_slice(&w[i + 1..]);
-                        out.extend(replace(rest, rules));
+                        out.extend(replaced(rest, rules));
                         return out;
                     }
                     continue 'next;
@@ -217,7 +231,7 @@ fn replace(w: Vec<Word>, rules: &[Rule]) -> Vec<Word> {
                         None
                     };
                     if let Some(t) = new {
-                        out.push(Word { t, line: w[i].line, glued: w[i].glued });
+                        out.push(Word { t, line: w[i].line, glued: w[i].glued, comma: w[i].comma });
                         i += 1;
                         continue 'next;
                     }

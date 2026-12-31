@@ -209,7 +209,7 @@ impl<'a> Compiler<'a> {
         };
         // Unit 0 holds the registers that every program sees
         for (n, d) in [("RETURN-CODE", 9), ("TALLY", 5), ("SORT-RETURN", 9), ("NUMBER-OF-CALL-PARAMETERS", 9)] {
-            let a = if n == "TALLY" { Attr { kind: Kind::Bin, digits: 5, big_endian: true, ..Attr::text(4) } } else { Attr { kind: Kind::Native, digits: d, signed: true, ..Attr::text(4) } };
+            let a = if n == "TALLY" { Attr { kind: Kind::Bin, digits: 5, big_endian: true, ..Attr::text(4) } } else { Attr { kind: Kind::Bin, digits: d, signed: true, ..Attr::text(4) } };
             let id = c.special(n, a);
             c.specials.insert(n.into(), id);
         }
@@ -751,7 +751,7 @@ impl<'a> Compiler<'a> {
         if self.eat("FUNCTION") {
             return self.function();
         }
-        if self.is("LENGTH") && !self.is_at(1, "(") {
+        if self.is("LENGTH") && !(self.all_functions && matches!(self.peek_at(1), Tok::Sym("("))) {
             self.i += 1;
             self.eat("OF");
             if let Some(l) = self.try_literal()? {
@@ -818,9 +818,13 @@ impl<'a> Compiler<'a> {
 
     // ------------------------------------------------------------ expressions
 
+    /// A sign that stands directly before a digit belongs to the number: `A -1` is two operands, `A - 1` is one.
+    fn signed_number(&self) -> bool {
+        (self.sym("+") || self.sym("-")) && matches!(self.peek_at(1), Tok::Num(_)) && self.toks[self.i + 1].glued
+    }
     pub fn expr(&mut self) -> Res<Expr> {
         let mut a = self.term()?;
-        while self.sym("+") || self.sym("-") {
+        while (self.sym("+") || self.sym("-")) && !self.signed_number() && !self.toks[self.i].comma {
             let Tok::Sym(s) = self.next() else { unreachable!() };
             let b = self.term()?;
             self.check_num(&a)?;
