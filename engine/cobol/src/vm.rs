@@ -456,7 +456,10 @@ impl<'h> Vm<'h> {
                             Some(e) => self.int(e)?.max(0) as usize,
                             None => v.b.len().saturating_sub(from),
                         };
-                        let b = v.b.get(from..(from + n).min(v.b.len())).unwrap_or(&[]).to_vec();
+                        if from >= v.b.len() {
+                            return Ok(v); // outside: GnuCOBOL gives it whole
+                        }
+                        let b = v.b[from..(from + n).min(v.b.len())].to_vec();
                         V { a: self.text1.clone(), b }
                     }
                 }

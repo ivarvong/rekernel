@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! From source files to words: fixed and free format, continuation, comments, COPY and REPLACE.
 use crate::Host;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct Word {
@@ -11,9 +12,69 @@ pub struct Word {
 }
 pub type Res<T> = Result<T, String>;
 
-/// Lines without comments, continued ones joined.
-fn lines(src: &str, free: &mut bool, debugging: bool) -> Vec<(u32, String)> {
+/// What the directives have set so far. A copybook sees it and may change it.
+#[derive(Default)]
+struct State {
+    free: bool,
+    debugging: bool,
+    defs: HashMap<String, String>, // >>DEFINE: a number, or a literal with its quotes
+}
+impl State {
+    /// The condition of >>IF: a name IS [NOT] DEFINED, or a comparison of two values.
+    fn holds(&self, line: u32, d: &str) -> Res<bool> {
+        let bad = || format!("line {line}: this condition isn't understood");
+        let mut w = vec![];
+        words_of(line, d, &mut w)?;
+        let mut t: Vec<String> = w.iter().map(|x| if x.t.starts_with(['"', '\'']) { x.t.clone() } else { x.t.to_ascii_uppercase() }).collect();
+        t.retain(|x| !matches!(x.as_str(), "IS" | "THAN" | "TO"));
+        if t.is_empty() {
+            return Err(bad());
+        }
+        if t[0] == "NOT" {
+            return Err(bad());
+        }
+        let left = t.remove(0);
+        let not = t.first().is_some_and(|x| x == "NOT");
+        if not {
+            t.remove(0);
+        }
+        if t.first().is_some_and(|x| matches!(x.as_str(), "DEFINED" | "SET")) && t.len() == 1 {
+            return Ok(self.defs.contains_key(&left) != not);
+        }
+        if t.len() < 2 {
+            return Err(bad());
+        }
+        let right = t.pop().unwrap();
+        let value = |x: &String| if x.starts_with(['"', '\'']) || x.parse::<f64>().is_ok() { Some(x.clone()) } else { self.defs.get(x).cloned() };
+        let op = t.join(" ");
+        let (Some(a), Some(b)) = (value(&left), value(&right)) else { return Ok(false) };
+        let c = match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(a), Ok(b)) => a.partial_cmp(&b),
+            (Err(_), Err(_)) => Some(a.trim_matches(['"', '\'']).cmp(b.trim_matches(['"', '\'']))),
+            _ => return Ok(false),
+        };
+        let Some(c) = c else { return Ok(false) };
+        let r = match op.as_str() {
+            "=" | "EQUAL" | "EQUALS" => c.is_eq(),
+            "<>" => c.is_ne(),
+            ">" | "GREATER" => c.is_gt(),
+            "<" | "LESS" => c.is_lt(),
+            ">=" | "GREATER OR EQUAL" => c.is_ge(),
+            "<=" | "LESS OR EQUAL" => c.is_le(),
+            _ => return Err(bad()),
+        };
+        Ok(r != not)
+    }
+}
+const ENTRIES: &[&str] = &["AUTHOR", "INSTALLATION", "DATE-WRITTEN", "DATE-COMPILED", "DATE-MODIFIED", "SECURITY", "REMARKS"];
+
+/// Lines without comments, continued ones joined, and only those that the directives let through.
+fn lines(src: &str, st: &mut State) -> Res<Vec<(u32, String)>> {
     let mut out: Vec<(u32, String)> = vec![];
+    let mut width = 0; // of the last line, before it was joined
+    let mut ifs: Vec<(bool, bool, bool)> = vec![]; // on now, was on already, ELSE seen
+    let (mut ident, mut entry) = (false, false);
+    let mut joins = false; // a free line that ends in "-
     for (n, raw) in src.split('\n').enumerate() {
         let n = n as u32 + 1;
         let mut raw = raw.trim_end_matches('\r').to_string();
@@ -23,23 +84,115 @@ fn lines(src: &str, free: &mut bool, debugging: bool) -> Vec<(u32, String)> {
             raw.replace_range(p..p + 1, &" ".repeat(8 - at % 8));
         }
         let t = raw.trim_start();
-        if let Some(d) = t.strip_prefix(">>").or_else(|| (!*free && raw.len() > 6).then(|| raw.get(6..).unwrap_or("").trim_start().strip_prefix(">>")).flatten()) {
-            let d = d.to_ascii_uppercase();
-            if d.trim_start().starts_with("SOURCE") || d.trim_start().starts_with("SET") {
-                if d.contains("FREE") {
-                    *free = true;
-                } else if d.contains("FIXED") {
-                    *free = false;
+        let inner = raw.get(6..).unwrap_or("").trim_start();
+        let directive = t.strip_prefix(">>").or_else(|| if st.free { None } else { inner.strip_prefix(">>") }).or_else(|| {
+            let d = if st.free { t } else { inner }.strip_prefix('$')?;
+            let w: String = d.trim_start().chars().take_while(|c| c.is_ascii_alphabetic()).collect::<String>().to_ascii_uppercase();
+            matches!(w.as_str(), "SET" | "IF" | "ELSE" | "ELIF" | "END").then_some(d)
+        });
+        if let Some(d) = directive {
+            let d = strip_comment(d);
+            let d = d.trim();
+            let (word, rest) = d.split_once(|c: char| c.is_whitespace()).unwrap_or((d, ""));
+            let word = word.to_ascii_uppercase();
+            let on = ifs.iter().all(|x| x.0);
+            match word.as_str() {
+                "IF" => {
+                    let c = on && st.holds(n, rest)?;
+                    ifs.push((c, c || !on, false));
                 }
+                "ELIF" | "ELSE" => {
+                    let Some(top) = ifs.pop() else { return Err(format!("line {n}: {word} without IF")) };
+                    if top.2 {
+                        return Err(format!("line {n}: {word} after ELSE"));
+                    }
+                    let c = !top.1 && (word == "ELSE" || st.holds(n, rest)?);
+                    ifs.push((c, top.1 || c, word == "ELSE"));
+                }
+                "END-IF" | "END" => {
+                    ifs.pop().ok_or(format!("line {n}: {word} without IF"))?;
+                }
+                _ if !on => {}
+                "DEFINE" => {
+                    let mut w = vec![];
+                    words_of(n, rest, &mut w)?;
+                    w.retain(|x| !x.t.eq_ignore_ascii_case("CONSTANT"));
+                    let name = w.first().map_or(String::new(), |x| x.t.to_ascii_uppercase());
+                    let v = if w.get(1).is_some_and(|x| x.t.eq_ignore_ascii_case("AS")) { w.get(2) } else { w.get(1) };
+                    match v.map(|x| x.t.clone()) {
+                        Some(v) if v.eq_ignore_ascii_case("OFF") => {
+                            st.defs.remove(&name);
+                        }
+                        Some(v) => {
+                            let over = w.last().is_some_and(|x| x.t.eq_ignore_ascii_case("OVERRIDE"));
+                            if !over && st.defs.get(&name).is_some_and(|o| *o != v) {
+                                return Err(format!("line {n}: {name} is defined already"));
+                            }
+                            st.defs.insert(name, v);
+                        }
+                        None => return Err(format!("line {n}: DEFINE needs a name and a value")),
+                    }
+                }
+                "SET" | "SOURCE" => {
+                    let d = rest.to_ascii_uppercase();
+                    let mut w = vec![];
+                    words_of(n, rest, &mut w)?;
+                    if w.first().is_some_and(|x| x.t.eq_ignore_ascii_case("CONSTANT")) && w.len() > 2 {
+                        st.defs.insert(w[1].t.to_ascii_uppercase(), w[2].t.clone());
+                    } else if d.contains("FREE") {
+                        st.free = true;
+                    } else if d.contains("FIXED") {
+                        st.free = false;
+                    }
+                }
+                _ => {}
             }
             continue;
         }
-        if *free {
+        if ifs.iter().any(|x| !x.0) {
+            continue;
+        }
+        // The IDENTIFICATION DIVISION holds entries that are only comments
+        let first = |s: &str| s.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_uppercase();
+        let text = if st.free { raw.clone() } else { raw.chars().skip(7).take(65).collect() };
+        let plain = st.free || raw.chars().nth(6) == Some(' ');
+        let word = first(&text);
+        if plain && !word.is_empty() {
+            if entry {
+                let goes_on = if st.free { !(ENTRIES.contains(&word.as_str()) || matches!(word.as_str(), "ENVIRONMENT" | "DATA" | "PROCEDURE" | "IDENTIFICATION" | "ID" | "PROGRAM-ID" | "END")) } else { text.chars().take(4).all(|c| c == ' ') };
+                if goes_on {
+                    continue;
+                }
+                entry = false;
+            }
+            match word.as_str() {
+                "IDENTIFICATION" | "ID" | "PROGRAM-ID" => ident = true,
+                "ENVIRONMENT" | "DATA" | "PROCEDURE" => ident = false,
+                w if ident && ENTRIES.contains(&w) => {
+                    entry = true;
+                    out.push((n, format!("{w}.")));
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if st.free {
             if t.starts_with("*>") || t.is_empty() {
                 continue;
             }
-            // A literal that is continued: "abc"- or an ampersand at the end
-            out.push((n, strip_comment(&raw)));
+            let mut l = strip_comment(&raw);
+            let end = l.trim_end().len();
+            let more = l[..end].ends_with("\"-") || l[..end].ends_with("'-");
+            if more {
+                l.truncate(end - 2);
+            }
+            // "abc"- goes on with the literal that begins the next line
+            if joins && let Some(last) = out.last_mut() {
+                last.1 += l.trim_start().strip_prefix(['"', '\'']).unwrap_or(l.trim_start());
+            } else {
+                out.push((n, l));
+            }
+            joins = more;
             continue;
         }
         let b: Vec<char> = raw.chars().collect();
@@ -48,35 +201,46 @@ fn lines(src: &str, free: &mut bool, debugging: bool) -> Vec<(u32, String)> {
         }
         let body: String = b[7..b.len().min(72)].iter().collect();
         match b[6] {
-            '*' | '/' | '$' => continue,
-            'D' | 'd' if !debugging => continue,
+            '*' | '/' => continue,
+            'D' | 'd' if !st.debugging => continue,
+            'D' | 'd' | ' ' => {}
             '-' => {
                 if let Some(last) = out.last_mut() {
+                    let rest = body.trim_start();
                     if let Some(q) = open_quote(&last.1) {
                         // The literal went on to column 72
-                        let have = last.1.chars().count();
-                        let width = have.div_ceil(65) * 65;
-                        last.1.extend(std::iter::repeat_n(' ', width - have));
-                        let rest = body.trim_start();
-                        last.1 += rest.strip_prefix(q).unwrap_or(rest);
+                        last.1.extend(std::iter::repeat_n(' ', 65usize.saturating_sub(width)));
+                        let Some(rest) = rest.strip_prefix(q) else { return Err(format!("line {n}: a literal goes on without its quote")) };
+                        last.1 += rest;
                     } else {
                         let keep = last.1.trim_end().len();
                         last.1.truncate(keep);
-                        last.1 += body.trim_start();
+                        match last.1.chars().last() {
+                            Some(q) if matches!(q, '"' | '\'') && rest.starts_with(q) => {
+                                last.1.pop();
+                                last.1 += &rest[1..];
+                            }
+                            _ => last.1 += rest,
+                        }
                     }
+                    width = body.chars().count();
                     let s = strip_comment(&last.1);
                     last.1 = s;
                 }
                 continue;
             }
-            _ => {}
+            c => return Err(format!("line {n}: {c} in column 7")),
         }
         if body.trim().is_empty() {
             continue;
         }
+        width = body.chars().count();
         out.push((n, strip_comment(&body)));
     }
-    out
+    if !ifs.is_empty() {
+        return Err("an IF directive has no END-IF".into());
+    }
+    Ok(out)
 }
 fn open_quote(s: &str) -> Option<char> {
     let mut q = None;
@@ -315,13 +479,23 @@ fn rules(w: &[Word], i: &mut usize) -> Res<Vec<Rule>> {
     Ok(out)
 }
 
-fn copies(host: &mut dyn Host, src: &str, free: &mut bool, debugging: bool, depth: usize) -> Res<Vec<Word>> {
+fn copies(host: &mut dyn Host, src: &str, st: &mut State, depth: usize) -> Res<Vec<Word>> {
     if depth > 30 {
         return Err("COPY goes round in a circle".into());
     }
     let mut w = vec![];
-    for (n, l) in lines(src, free, debugging) {
+    for (n, l) in lines(src, st)? {
         words_of(n, &l, &mut w)?;
+    }
+    for k in 2..w.len() {
+        // 01 name CONSTANT FROM a name that >>DEFINE set
+        if is(&w, k - 2, "CONSTANT")
+            && is(&w, k - 1, "FROM")
+            && let Some(v) = st.defs.get(&w[k].t.to_ascii_uppercase())
+        {
+            w[k - 1].t = "AS".into();
+            w[k].t = v.clone();
+        }
     }
     let mut out = Vec::with_capacity(w.len());
     let mut i = 0;
@@ -368,8 +542,9 @@ fn copies(host: &mut dyn Host, src: &str, free: &mut bool, debugging: bool, dept
             }
         }
         let Some(b) = found else { return Err(format!("line {line}: there is no copybook {plain}")) };
-        let mut f = *free;
-        let inner = copies(host, &latin1(&b), &mut f, debugging, depth + 1)?;
+        let free = st.free;
+        let inner = copies(host, &latin1(&b), st, depth + 1)?;
+        st.free = free;
         out.extend(replace(inner, &r));
     }
     Ok(out)
@@ -388,8 +563,8 @@ pub fn latin1(b: &[u8]) -> String {
 pub fn read(host: &mut dyn Host, src: &[u8]) -> Res<Vec<Word>> {
     let src = latin1(src);
     let debugging = src.to_ascii_uppercase().contains("WITH DEBUGGING MODE");
-    let mut free = looks_free(&src);
-    let w = copies(host, &src, &mut free, debugging, 0)?;
+    let mut st = State { free: looks_free(&src), debugging, ..Default::default() };
+    let w = copies(host, &src, &mut st, 0)?;
     // REPLACE
     let mut out = Vec::with_capacity(w.len());
     let (mut i, mut on, mut from) = (0, vec![], 0);

@@ -185,6 +185,11 @@ pub const FUNCTIONS: &[(&str, usize, usize)] = &[
     ("WHEN-COMPILED", 0, 0),
     ("YEAR-TO-YYYY", 1, 3),
 ];
+/// These take numbers only.
+const NUMERIC_FUNCTIONS: &[&str] = &[
+    "ABS", "ACOS", "ASIN", "ATAN", "COS", "DATE-OF-INTEGER", "DAY-OF-INTEGER", "EXP", "EXP10", "FACTORIAL", "FRACTION-PART", "INTEGER", "INTEGER-OF-DATE", "INTEGER-OF-DAY", "INTEGER-PART", "LOG", "LOG10", "SIGN", "SIN", "SQRT",
+    "TAN", "TEST-DATE-YYYYMMDD", "TEST-DAY-YYYYDDD", "HIGHEST-ALGEBRAIC", "LOWEST-ALGEBRAIC",
+];
 const TEXT_FUNCTIONS: &[&str] = &["BIT-OF", "BIT-TO-CHAR", "FORMATTED-CURRENT-DATE", "FORMATTED-DATE", "FORMATTED-DATETIME", "FORMATTED-TIME", "HEX-TO-CHAR", "LOCALE-DATE", "LOCALE-TIME", "LOCALE-TIME-FROM-SECONDS", "MODULE-ID", "CHAR", "CONCATENATE", "CONCAT", "CURRENT-DATE", "HEX-OF", "LOWER-CASE", "REVERSE", "SUBSTITUTE", "SUBSTITUTE-CASE", "TRIM", "UPPER-CASE", "WHEN-COMPILED"];
 
 impl<'a> Compiler<'a> {
@@ -410,7 +415,8 @@ impl<'a> Compiler<'a> {
             match self.word()?.as_str() {
                 "INITIAL" => u.initial = true,
                 "COMMON" => u.common = true,
-                _ => {}
+                "PROGRAM" | "RECURSIVE" | "PROTOTYPE" | "EXTERNAL" | "AND" => {}
+                w => return self.err(&format!("PROGRAM-ID: {w} isn't expected")),
             }
         }
         self.eat_dot();
@@ -862,12 +868,30 @@ impl<'a> Compiler<'a> {
         if name == "LENGTH" || name == "BYTE-LENGTH" {
             match &args[0] {
                 Expr::O(Opnd::Lit(a, _)) => return Ok(int_lit(a.size as i128)),
-                Expr::O(Opnd::Ref(r)) if r.odo.is_none() && r.refmod.is_none() => return Ok(int_lit(r.len as i128)),
+                // GnuCOBOL looks at the item alone, also when only a part of it stands there
+                Expr::O(Opnd::Ref(r)) if r.odo.is_none() => {
+                    let size = if r.refmod.is_some() { self.items.get(r.item).map_or(r.len, |i| i.size) } else { r.len };
+                    return Ok(int_lit(size as i128));
+                }
                 Expr::O(Opnd::Ref(r)) => return Ok(Opnd::Len(r.clone(), false)),
                 _ => {}
             }
         }
+        if NUMERIC_FUNCTIONS.contains(&name) {
+            for a in &args {
+                self.check_num(a)?;
+            }
+        }
         let refmod = if TEXT_FUNCTIONS.contains(&name) || user { self.refmod()? } else { None };
+        if let Some(m) = &refmod {
+            for e in [Some(&m.0), m.1.as_ref()].into_iter().flatten() {
+                if let Expr::O(Opnd::Lit(a, b)) = e
+                    && crate::field::decode(a, b).to_i64() < 1
+                {
+                    return self.err("a reference modification starts at 1 and has at least 1 character");
+                }
+            }
+        }
         Ok(Opnd::Func(Rc::new(Func { name, args, opt, refmod, user: user.then_some(n) })))
     }
 

@@ -244,6 +244,7 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
         "COS" => Ok(number(fun::cos(&dec(0)))),
         "SIN" => Ok(number(fun::sin(&dec(0)))),
         "TAN" => Ok(number(fun::tan(&dec(0)))),
+        "EXP" | "EXP10" if dec(0).abs().cmp(&Dec::int(10_000)).is_gt() => n(0), // far outside any number here
         "EXP" => Ok(number(fun::exp(&dec(0)))),
         "EXP10" => Ok(number(fun::pow(&Dec::int(10), &dec(0)).unwrap_or(Dec::int(0)))),
         "LOG" | "LOG10" => {
@@ -261,6 +262,9 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
         "E" => Ok(number(fun::exp(&Dec::int(1)))),
         "ANNUITY" => {
             let (r, k) = (dec(0), dec(1));
+            if k.is_zero() || k.is_neg() {
+                return n(0);
+            }
             if r.is_zero() {
                 return Ok(number(Dec::int(1).div(&k)));
             }
@@ -353,7 +357,8 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
         "DATE-OF-INTEGER" | "DAY-OF-INTEGER" => {
             let k = dec(0).to_i64();
             if !(1..=3_067_671).contains(&k) {
-                return n(0);
+                let size = if f.name == "DATE-OF-INTEGER" { 8 } else { 7 };
+                return Ok(V { a: Rc::new(Attr::num(size, 0, false)), b: vec![b'0'; size as usize] });
             }
             let (y, m, d) = date_of(k);
             let (v, size) = if f.name == "DATE-OF-INTEGER" { (y as i64 * 10000 + m as i64 * 100 + d as i64, 8) } else { (y as i64 * 1000 + k - days_of(y, 1, 1) + 1, 7) };
@@ -381,7 +386,7 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
         }
         "FACTORIAL" => {
             let k = dec(0).to_i64();
-            if k < 0 {
+            if !(0..=10_000).contains(&k) {
                 return n(0);
             }
             Ok(number(Dec { v: (2..=k as i128).fold(Int::S(1), |a, b| a.mul(&Int::S(b))), scale: 0 }))
@@ -395,7 +400,7 @@ pub fn call(vm: &mut Vm, f: &Func) -> R<V> {
         "MOD" | "REM" => {
             let (a, b) = (dec(0), dec(1));
             if b.is_zero() {
-                return Err(Stop::Size);
+                return n(0);
             }
             let q = a.div(&b);
             let q = Dec { v: if f.name == "MOD" { q.floor() } else { q.trunc() }, scale: 0 };
