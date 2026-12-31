@@ -13,10 +13,8 @@ impl Host for Disk {
     fn read(&mut self, name: &str) -> Option<Vec<u8>> {
         std::fs::read(name).ok()
     }
-    fn write(&mut self, name: &str, data: &[u8]) {
-        if let Err(e) = std::fs::write(name, data) {
-            eprintln!("cob: {name}: {e}");
-        }
+    fn write(&mut self, name: &str, data: &[u8]) -> bool {
+        std::fs::write(name, data).is_ok()
     }
     fn remove(&mut self, name: &str) -> bool {
         std::fs::remove_file(name).is_ok()
@@ -66,8 +64,13 @@ impl Host for Mem {
     fn read(&mut self, name: &str) -> Option<Vec<u8>> {
         self.files.get(name).cloned()
     }
-    fn write(&mut self, name: &str, data: &[u8]) {
+    fn write(&mut self, name: &str, data: &[u8]) -> bool {
+        // A case has no folders
+        if name.contains('/') && !name.starts_with("./") {
+            return false;
+        }
         self.files.insert(name.into(), data.to_vec());
+        true
     }
     fn remove(&mut self, name: &str) -> bool {
         self.files.remove(name).is_some()

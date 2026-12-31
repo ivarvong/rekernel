@@ -380,13 +380,27 @@ impl Compiler<'_> {
                                 self.i += 1;
                                 f.assign = Some((String::from_utf8_lossy(&s).into(), true));
                             }
-                            Tok::Word(w) if !matches!(w.as_str(), "ORGANIZATION" | "ACCESS" | "FILE" | "STATUS" | "RECORD" | "LINE" | "SEQUENTIAL" | "INDEXED" | "RELATIVE" | "RESERVE" | "PADDING" | "ALTERNATE" | "LOCK" | "SHARING" | "COLLATING") => {
+                            Tok::Word(w) if !matches!(w.as_str(), "ORGANIZATION" | "ACCESS" | "FILE" | "STATUS" | "RECORD" | "LINE" | "SEQUENTIAL" | "INDEXED" | "RELATIVE" | "RESERVE" | "PADDING" | "ALTERNATE" | "LOCK" | "SHARING" | "COLLATING")
+                                || w == "LINE" && self.is_at(1, "ADVANCING") =>
+                            {
                                 self.i += 1;
-                                if matches!(w.as_str(), "DISK" | "PRINTER" | "TAPE" | "CARD-READER") && matches!(self.peek(), Tok::Str(_) | Tok::Word(_)) && !self.is("ORGANIZATION") {
+                                if w == "LINE" {
+                                    self.i += 1;
+                                    f.print = true;
+                                    f.device = true;
+                                    self.eat("FILE");
+                                } else if w == "PRINTER" || w == "PRINTER-1" {
+                                    // A printer moves on before each line
+                                    f.print = true;
                                     f.device = true;
                                     if !matches!(self.peek(), Tok::Str(_)) {
-                                        f.assign = Some((w, false));
+                                        f.assign = Some((w, true));
                                     }
+                                } else if w == "DISPLAY" || w == "KEYBOARD" {
+                                    f.term = true;
+                                    f.org = Some(Org::Line);
+                                    f.assign = Some((w, true));
+                                } else if matches!(w.as_str(), "DISK" | "TAPE" | "CARD-READER") {
                                 } else if f.assign.is_none() {
                                     f.assign = Some((w, false));
                                 }
@@ -480,7 +494,10 @@ impl Compiler<'_> {
             }
         }
         self.dot()?;
-        if f.assign.is_none() && !f.device {
+        if f.print {
+            f.org = Some(Org::Line);
+        }
+        if f.assign.is_none() {
             f.assign = Some((name.clone(), false));
         }
         if self.selects.iter().any(|(n, _)| *n == name) {
@@ -678,14 +695,7 @@ impl Compiler<'_> {
         }
         let rec = Ref { base: Base::Abs, off: area, len: size, subs: vec![], odo: None, attr: Rc::new(Attr { kind: Kind::Group, ..Attr::text(size as usize) }), refmod: None, item: usize::MAX };
         let varies = min > 0 || varying.is_some() || (recs.iter().any(|&r| self.items[r].size != size) || least != size) && max == 0;
-        for &r in &recs {
-            // The first contents of the area: what the first record asks for
-            if r == recs[0] {
-                let mut b = vec![b' '; self.items[r].size as usize];
-                self.fill(r, 0, self.items[r].off, &mut b, false)?;
-                self.u.init.push((self.items[r].off, b.into()));
-            }
-        }
+        // The record area starts with zero bytes, whatever its pictures say
         let linage_counter = if linage.is_some() { Some(self.special("LINAGE-COUNTER", Attr { kind: Kind::Native, digits: 9, ..Attr::text(4) })) } else { None };
         self.file_info.push(FileInfo { sel: sel.clone(), varying, linage: linage.map(|l| (l, linage_counter.unwrap())), reports: reports.clone() });
         for r in reports {
@@ -697,6 +707,8 @@ impl Compiler<'_> {
             access: sel.access.unwrap_or(Access::Seq),
             assign: None,
             optional: sel.optional,
+            print: sel.print,
+            term: sel.term,
             status: None,
             key: None,
             alts: vec![],
@@ -1435,6 +1447,8 @@ pub struct Select {
     pub optional: bool,
     pub assign: Option<(String, bool)>, // a literal?
     pub device: bool,
+    pub print: bool,
+    pub term: bool,
     pub org: Option<Org>,
     pub access: Option<Access>,
     pub accessed: bool,

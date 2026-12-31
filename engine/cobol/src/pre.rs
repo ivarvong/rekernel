@@ -279,7 +279,7 @@ fn rules(w: &[Word], i: &mut usize) -> Res<Vec<Rule>> {
             part = 2;
             *i += 1;
         }
-        let mut side = |i: &mut usize| -> Res<Vec<Word>> {
+        let side = |i: &mut usize| -> Res<Vec<Word>> {
             if is(w, *i, "==") {
                 return pseudo(w, i);
             }

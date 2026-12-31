@@ -1165,6 +1165,11 @@ impl<'h> Vm<'h> {
         if let Some(l) = &d.linage {
             return self.write_linage(f, &d, l, &r, adv);
         }
+        if d.varying.is_some() && (r.len() as u32) < d.min {
+            return self.status(f, "44");
+        }
+        let one = Some((true, Advance::Lines(crate::parse::int_lit(1))));
+        let adv = if d.print && adv.is_none() { &one } else { adv };
         let mut n = 0;
         if let Some((_, Advance::Lines(o))) = adv {
             n = self.int(&Expr::O(o.clone()))?.max(0) as usize;
@@ -1181,6 +1186,7 @@ impl<'h> Vm<'h> {
                 None if d.org == Org::Line => self.files[f].raw(b"\n"),
                 _ => {}
             }
+            self.files[f].show(self.host, &d);
         }
         self.status(f, s)
     }

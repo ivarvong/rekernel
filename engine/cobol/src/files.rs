@@ -57,7 +57,18 @@ impl File {
         if self.is_open() {
             return "41";
         }
-        let old = host.read(name);
+        let old = if d.term {
+            let mut b = vec![];
+            while mode == Mode::Input
+                && let Some(l) = host.line()
+            {
+                b.extend(l);
+                b.push(b'\n');
+            }
+            Some(b)
+        } else {
+            host.read(name)
+        };
         let mut status = "00";
         let content = match (mode, old) {
             (Mode::Output, _) => vec![],
@@ -108,14 +119,16 @@ impl File {
         }
         self.absent = status == "05" && mode == Mode::Input;
         self.dirty = mode == Mode::Output || status == "05" && mode != Mode::Input;
-        if self.dirty {
-            self.save(host, d);
+        if self.dirty && !self.save(host, d) {
+            self.mode = None;
+            return if mode == Mode::Output { "30" } else { "35" };
         }
         self.lines = 0;
         status
     }
 
-    fn save(&mut self, host: &mut dyn Host, d: &FileDef) {
+    fn save(&mut self, host: &mut dyn Host, d: &FileDef) -> bool {
+        self.dirty = false;
         if matches!(d.org, Org::Rel | Org::Idx) {
             let mut out = MAGIC.to_vec();
             out.extend(self.serial.to_le_bytes());
@@ -124,11 +137,21 @@ impl File {
                 out.extend((r.len() as u32).to_le_bytes());
                 out.extend(r);
             }
-            host.write(&self.name, &out);
+            host.write(&self.name, &out)
+        } else if d.term {
+            host.out(&self.data);
+            self.data.clear();
+            self.pos = 0;
+            true
         } else {
-            host.write(&self.name, &self.data);
+            host.write(&self.name, &self.data)
         }
-        self.dirty = false;
+    }
+    /// What goes to the terminal goes at once.
+    pub fn show(&mut self, host: &mut dyn Host, d: &FileDef) {
+        if d.term && self.dirty {
+            self.save(host, d);
+        }
     }
     pub fn close(&mut self, host: &mut dyn Host, d: &FileDef, lock: bool) -> &'static str {
         if !self.is_open() {
@@ -213,8 +236,8 @@ impl File {
             let n = (self.data[start] as usize) << 8 | self.data[start + 1] as usize;
             let e = (start + 4 + n).min(self.data.len());
             let got = (e - start - 4).min(max);
+            // The rest of the record area stays as it was
             rec[..got].copy_from_slice(&self.data[start + 4..start + 4 + got]);
-            rec[got..].fill(b' ');
             self.pos = e;
             self.last = Some(start + 4);
             self.last_len = n;

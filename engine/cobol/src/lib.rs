@@ -29,7 +29,8 @@ pub struct Time {
 }
 pub trait Host {
     fn read(&mut self, name: &str) -> Option<Vec<u8>>;
-    fn write(&mut self, name: &str, data: &[u8]);
+    /// False if the file can't be written there
+    fn write(&mut self, name: &str, data: &[u8]) -> bool;
     fn remove(&mut self, name: &str) -> bool;
     fn out(&mut self, data: &[u8]);
     fn err(&mut self, data: &[u8]);

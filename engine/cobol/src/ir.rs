@@ -278,6 +278,8 @@ pub struct FileDef {
     pub access: Access,
     pub assign: Option<Opnd>,
     pub optional: bool,
+    pub print: bool,
+    pub term: bool, // the terminal
     pub status: Option<Ref>,
     pub key: Option<Ref>,
     pub alts: Vec<(Ref, bool)>,
