@@ -1,0 +1,17 @@
+[package]
+name = "cobol"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "cob"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+debug = 1
+panic = "unwind"

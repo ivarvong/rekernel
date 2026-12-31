@@ -103,7 +103,6 @@ e27427d25b578b5a732e8383b06cf92b6642a08fa298a92ee9a435dba7875d02  ./app-payroll-
 a9baad2ac87ae33986a43851596fed25c7bc4c9f684170e8aad4ae49bf531c0a  ./app-payroll-tax/expect/stdout
 e9d9cb7abbef6d3c2f7336bad8c33394451fde978e30bde20683d24d3b40587a  ./app-payroll-tax/prog.cob
 b3cec15ed0019b853fd1217db7bfc24b25540e384dec2d39b50e1f27fabc6066  ./app-phone-book/about
-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./app-phone-book/expect/files/PHONE.idx.1
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  ./app-phone-book/expect/status
 b095f09155acb218176c17e626de6760136586e08e8d58a3a81c7e57872b56f6  ./app-phone-book/expect/stdout
 7e3c66160fdcb2c26eb3c41a22e0b0ab96b96367529a976c99ded2c423225e5e  ./app-phone-book/prog.cob
