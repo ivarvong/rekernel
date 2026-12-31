@@ -14,15 +14,19 @@ pub struct File {
     dirty: bool,
     last: Option<usize>, // where the record that was read last begins
     last_len: usize,
-    end: bool,
+    end: i8, // 1 after the end was met, -1 after the beginning
+    absent: bool, // an OPTIONAL file that isn't there
     /// Relative: by number. Indexed: by a number that grows, so that duplicates keep their order.
     recs: BTreeMap<u64, Vec<u8>>,
     /// Indexed: one map for each key, from the key and the number to nothing
     keys: Vec<BTreeMap<(Vec<u8>, u64), ()>>,
+    /// The highest number that was ever used
     serial: u64,
     /// The position for the next sequential READ: the key, the number, and whether that one itself comes next
     at: Option<(usize, Vec<u8>, u64, bool)>,
     current: Option<u64>,
+    /// Relative: another statement than READ or START moved the position. PREVIOUS then goes forward, as in GnuCOBOL
+    moved: bool,
     last_key: Option<Vec<u8>>,
     pub lines: i32, // LINAGE: the line on the page
     pub top: bool,  // LINAGE: the first top margin is still to come
@@ -81,7 +85,8 @@ impl File {
                     self.mode = None;
                     return "39";
                 }
-                let mut p = MAGIC.len();
+                let mut p = MAGIC.len() + 8;
+                self.serial = content.get(p - 8..p).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
                 while p + 12 <= content.len() {
                     let n = u64::from_le_bytes(content[p..p + 8].try_into().unwrap());
                     let l = u32::from_le_bytes(content[p + 8..p + 12].try_into().unwrap()) as usize;
@@ -95,18 +100,13 @@ impl File {
                     self.recs.insert(n, r);
                 }
             }
-            if mode == Mode::Extend {
-                self.last_key = self.keys.first().and_then(|k| k.last_key_value()).map(|x| x.0.0.clone());
-            }
         } else {
             self.data = content;
             if mode == Mode::Extend {
                 self.pos = self.data.len();
             }
         }
-        if status == "05" && mode == Mode::Input {
-            self.end = false;
-        }
+        self.absent = status == "05" && mode == Mode::Input;
         self.dirty = mode == Mode::Output || status == "05" && mode != Mode::Input;
         if self.dirty {
             self.save(host, d);
@@ -118,6 +118,7 @@ impl File {
     fn save(&mut self, host: &mut dyn Host, d: &FileDef) {
         if matches!(d.org, Org::Rel | Org::Idx) {
             let mut out = MAGIC.to_vec();
+            out.extend(self.serial.to_le_bytes());
             for (n, r) in &self.recs {
                 out.extend(n.to_le_bytes());
                 out.extend((r.len() as u32).to_le_bytes());
@@ -169,12 +170,12 @@ impl File {
             Some(Mode::Input | Mode::IO) => {}
             _ => return ("47", 0),
         }
-        if self.end {
+        if self.end != 0 {
             self.last = None;
             return ("46", 0);
         }
         if self.pos >= self.data.len() {
-            self.end = true;
+            self.end = 1;
             self.last = None;
             return ("10", 0);
         }
@@ -206,7 +207,7 @@ impl File {
         }
         if d.min != d.max {
             if start + 4 > self.data.len() {
-                self.end = true;
+                self.end = 1;
                 return ("10", 0);
             }
             let n = (self.data[start] as usize) << 8 | self.data[start + 1] as usize;
@@ -280,14 +281,15 @@ impl File {
         if !matches!(self.mode, Some(Mode::Input | Mode::IO)) {
             return ("47", None);
         }
-        if self.end {
+        let way = if back { -1 } else { 1 };
+        if self.end == way || self.absent && self.end != 0 {
             self.current = None;
             return ("46", None);
         }
         let found = if self.keys.is_empty() {
             // Relative
             let (n, inclusive) = self.at.as_ref().map_or((0, true), |a| (a.2, a.3));
-            if back {
+            if back && self.at.is_some() && !self.moved {
                 if inclusive { self.recs.range(..=n).next_back() } else { self.recs.range(..n).next_back() }.map(|(n, r)| (0, vec![], *n, r.clone()))
             } else {
                 if inclusive { self.recs.range(n..).next() } else { self.recs.range(n + 1..).next() }.map(|(n, r)| (0, vec![], *n, r.clone()))
@@ -306,18 +308,18 @@ impl File {
         };
         match found {
             Some((k, v, n, r)) => {
-                // The next one with the same alternate key?
-                let mut st = "00";
-                if k > 0 && self.keys[k].range((std::ops::Bound::Excluded((v.clone(), n)), std::ops::Bound::Unbounded)).next().is_some_and(|x| x.0.0 == v) {
-                    st = "02";
-                }
                 self.at = Some((k, v, n, false));
+                self.moved = false;
                 self.current = Some(n);
                 self.last_key = self.keys.first().map(|_| vec![]);
-                (st, Some((r, n)))
+                ("00", Some((r, n)))
             }
             None => {
-                self.end = true;
+                self.end = way;
+                // The other way, the record at the edge comes next
+                if let Some(a) = &mut self.at {
+                    a.3 = true;
+                }
                 self.current = None;
                 ("10", None)
             }
@@ -327,21 +329,31 @@ impl File {
         if !matches!(self.mode, Some(Mode::Input | Mode::IO)) {
             return ("47", None);
         }
-        self.end = false;
+        if self.absent && self.end == 0 {
+            self.end = 1;
+            return ("10", None);
+        }
+        let end = std::mem::take(&mut self.end);
         let n = if self.keys.is_empty() { self.recs.contains_key(&num).then_some(num) } else { self.keys[k].range((v.to_vec(), 0)..).next().filter(|x| x.0.0 == v).map(|x| x.0.1) };
         match n {
             Some(n) => {
                 self.at = Some((k, v.to_vec(), n, false));
+                self.moved = false;
                 self.current = Some(n);
                 ("00", Some((self.recs[&n].clone(), n)))
             }
             None => {
                 self.current = None;
+                self.end = end;
+                self.move_to(num);
                 ("23", None)
             }
         }
     }
     pub fn write_key(&mut self, d: &FileDef, k: &Keys, rec: &[u8], num: Option<u64>) -> (&'static str, u64) {
+        if d.access == Access::Seq {
+            self.current = None;
+        }
         match self.mode {
             Some(Mode::Output | Mode::Extend) => {}
             Some(Mode::IO) if d.access != Access::Seq => {}
@@ -355,10 +367,13 @@ impl File {
             if n == 0 {
                 return ("24", 0);
             }
+            self.move_to(n);
             if self.recs.contains_key(&n) {
                 return ("22", n);
             }
             self.recs.insert(n, rec.to_vec());
+            self.serial = self.serial.max(n);
+            self.move_to(n);
             self.dirty = true;
             return ("00", n);
         }
@@ -366,21 +381,21 @@ impl File {
         if d.access == Access::Seq {
             if let Some(l) = &self.last_key
                 && !l.is_empty()
-                && main <= *l
+                && (main < *l || main == *l && self.mode == Some(Mode::Output))
             {
-                return (if main == *l && false { "22" } else { "21" }, 0);
+                return ("21", 0);
             }
+            self.last_key = Some(main.clone());
         }
+        let taken = if d.access == Access::Seq && self.mode == Some(Mode::Output) { "21" } else { "22" };
         if self.has(0, &main, None) {
-            return ("22", 0);
+            return (taken, 0);
         }
-        let mut st = "00";
         for (i, s) in k.spans.iter().enumerate().skip(1) {
             if self.has(i, &key(rec, s), None) {
                 if !s.2 {
-                    return ("22", 0);
+                    return (taken, 0);
                 }
-                st = "02";
             }
         }
         self.serial += 1;
@@ -389,9 +404,14 @@ impl File {
             self.keys[i].insert((key(rec, s), n), ());
         }
         self.recs.insert(n, rec.to_vec());
-        self.last_key = Some(main);
         self.dirty = true;
-        (st, n)
+        ("00", n)
+    }
+    fn move_to(&mut self, n: u64) {
+        if self.keys.is_empty() && n > 0 && n <= self.serial {
+            self.at = Some((0, vec![], n, false));
+            self.moved = true;
+        }
     }
     fn has(&self, k: usize, v: &[u8], but: Option<u64>) -> bool {
         self.keys[k].range((v.to_vec(), 0)..).take_while(|x| x.0.0 == v).any(|x| Some(x.0.1) != but)
@@ -402,13 +422,13 @@ impl File {
         }
         if d.access == Access::Seq {
             let Some(n) = self.current else { return Err("43") };
-            if d.org == Org::Idx && key(rec, &k.spans[0]) != key(&self.recs[&n], &k.spans[0]) {
-                return Err("21");
-            }
             return Ok(n);
         }
         if d.org == Org::Rel {
             let n = num.unwrap_or(0);
+            if n == 0 {
+                return Err("24");
+            }
             return if self.recs.contains_key(&n) { Ok(n) } else { Err("23") };
         }
         let v = key(rec, &k.spans[0]);
@@ -417,15 +437,24 @@ impl File {
     pub fn rewrite_key(&mut self, d: &FileDef, k: &Keys, rec: &[u8], num: Option<u64>) -> &'static str {
         let n = match self.target(d, k, rec, num) {
             Ok(n) => n,
+            // GnuCOBOL looks at the other keys first, and says 21 for a record that isn't there
+            Err("23") if d.org == Org::Idx => return if (1..k.spans.len()).any(|i| !k.spans[i].2 && self.has(i, &key(rec, &k.spans[i]), None)) { "22" } else { "21" },
             Err(e) => return e,
         };
-        let mut st = "00";
+        // With a new main key the old record counts as another one
+        let same = k.spans.first().is_none_or(|s| key(rec, s) == key(&self.recs[&n], s));
+        if d.org == Org::Rel {
+            self.move_to(n);
+            self.recs.insert(n, rec.to_vec());
+            self.current = self.current.filter(|_| d.access != Access::Seq);
+            self.dirty = true;
+            return "00";
+        }
         for (i, s) in k.spans.iter().enumerate().skip(1) {
-            if self.has(i, &key(rec, s), Some(n)) {
+            if self.has(i, &key(rec, s), same.then_some(n)) {
                 if !s.2 {
                     return "22";
                 }
-                st = "02";
             }
         }
         let old = self.recs[&n].clone();
@@ -441,7 +470,7 @@ impl File {
             self.current = None;
         }
         self.dirty = true;
-        st
+        "00"
     }
     pub fn delete(&mut self, d: &FileDef, k: &Keys, rec: &[u8], num: Option<u64>) -> &'static str {
         // Sequential access deletes what was read last, whatever the record says now
@@ -453,12 +482,16 @@ impl File {
         } else {
             match self.target(d, k, rec, num) {
                 Ok(n) => n,
+                // An empty slot below the highest one can be deleted again
+                Err("23") if d.org == Org::Rel && num.is_some_and(|n| n <= self.serial) => num.unwrap(),
                 Err(e) => return e,
             }
         };
-        let old = self.recs.remove(&n).unwrap();
-        for (i, s) in k.spans.iter().enumerate() {
-            self.keys[i].remove(&(key(&old, s), n));
+        self.move_to(n);
+        if let Some(old) = self.recs.remove(&n) {
+            for (i, s) in k.spans.iter().enumerate() {
+                self.keys[i].remove(&(key(&old, s), n));
+            }
         }
         self.current = None;
         self.dirty = true;
@@ -469,7 +502,8 @@ impl File {
         if !matches!(self.mode, Some(Mode::Input | Mode::IO)) {
             return "47";
         }
-        self.end = false;
+        self.end = 0;
+        self.absent = false;
         self.current = None;
         let hit: Option<(Vec<u8>, u64)> = if self.keys.is_empty() {
             let r = &self.recs;
@@ -505,11 +539,12 @@ impl File {
         match hit {
             Some((v, n)) => {
                 self.at = Some((k, v, n, true));
+                self.moved = false;
                 "00"
             }
             None => {
                 self.at = None;
-                self.end = true;
+                self.end = 1;
                 "23"
             }
         }
