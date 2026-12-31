@@ -1,0 +1,19 @@
+[package]
+name = "pc"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+[lib]
+crate-type = ["cdylib", "rlib"]
+[[bin]]
+name = "single"
+path = "../check/single.rs"
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+debug = false
+codegen-units = 1
+[[bin]]
+name = "x87"
+path = "../check/x87.rs"
