@@ -33,11 +33,11 @@ What the score shows: ordinary programs of up to about 200 lines, with decimal m
 
 What it doesn't show:
 
-- **It isn't the official suite.** NIST's COBOL-85 tests weren't run. The place that hosts them, www.itl.nist.gov, couldn't be reached from the computer where this was built, and their terms weren't read. GnuCOBOL's own report counts 9,748 tests in 426 programs there.
-- **The tests and the runtime come from the same kind of model.** Separate Claude sessions wrote the tests, from the manual, before the runtime existed. They may miss the same things.
-- **The sealed score isn't blind any more.** After the first run, the author saw how many sealed programs matched in each area, though never which ones or why. The first run is the clean number.
-- **GnuCOBOL isn't the standard.** Where it differs from the standard, the runtime follows GnuCOBOL.
-- **No production program was tried.** Dialects of IBM and Micro Focus weren't either.
+- NIST's official COBOL-85 tests weren't run. The place that hosts them, www.itl.nist.gov, couldn't be reached from the computer where this was built, and their terms weren't read. GnuCOBOL's own report counts 9,748 tests in 426 programs there.
+- Claude wrote both the tests and the runtime. Separate sessions wrote the tests, from the manual, before the runtime existed, but they may miss the same things.
+- The sealed score isn't blind any more. After the first run, the author saw how many sealed programs matched in each area, though never which ones or why. The first run is the clean number.
+- GnuCOBOL isn't the standard. Where the two differ, the runtime follows GnuCOBOL.
+- No production program was tried, and no dialect of IBM or Micro Focus.
 
 Two more comparisons were used to find mistakes, so they measure less:
 
@@ -89,7 +89,7 @@ python3 -I reference/root.py amd64 /tmp/amd64.tar   # Ubuntu's GnuCOBOL, from Ub
 python3 -I reference/root.py arm64 /tmp/arm64.tar
 mkdir /tmp/root && tar -xf /tmp/amd64.tar -C /tmp/root
 
-sudo COBOL_ROOT=/tmp/root python3 tools/ref.py check tests/cases/*   # GnuCOBOL still gives what was recorded
+COBOL_ROOT=/tmp/root python3 tools/ref.py check tests/cases/*   # GnuCOBOL still gives what was recorded
 node reference/run.ts /tmp/arm64.tar tests/cases --part 0/12 --twice   # a twelfth of them in rekernel, twice
 cargo test --release                                            # the runtime
 ```
